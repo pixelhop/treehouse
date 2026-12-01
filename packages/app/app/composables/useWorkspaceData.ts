@@ -8,6 +8,12 @@ import { mapPool } from "~/utils/concurrency";
 import { ACTIVE_WS_KEY } from "~/utils/workspaceState";
 import { accessAt, buildTree, findNode, type TreeEntry } from "~/utils/treehouse";
 import { uniqueName, uploadPath } from "~/utils/upload";
+import {
+  httpStatus,
+  retryUnlessRefused,
+  workspaceLoadFailure,
+  type WorkspaceLoadFailure,
+} from "~/utils/apiError";
 
 /** How to handle files whose name already exists in the destination folder. */
 export type UploadStrategy = "overwrite" | "skip" | "keep-both";
@@ -32,12 +38,6 @@ interface MoveProblems {
   pending: string[];
   /** Notes whose links to a moved file couldn't be updated. */
   unlinked: string[];
-}
-
-/** The HTTP status of a failed $fetch, whichever field this ofetch version sets. */
-function httpStatus(err: unknown): number | undefined {
-  const e = err as { status?: number; statusCode?: number } | null;
-  return e?.status ?? e?.statusCode;
 }
 
 export function useWorkspaceData() {
@@ -119,6 +119,7 @@ export function useWorkspaceData() {
     queryKey: ["workspace-meta", workspaceId],
     queryFn: () => api.getWorkspaceById(workspaceId.value as string),
     enabled: computed(() => !!workspaceId.value),
+    retry: retryUnlessRefused,
     staleTime: 5 * 60 * 1000,
   });
   const workspace = computed(
@@ -133,6 +134,7 @@ export function useWorkspaceData() {
     queryKey: ["entries", workspaceId],
     queryFn: () => api.list(workspaceId.value as string),
     enabled: computed(() => !!workspaceId.value),
+    retry: retryUnlessRefused,
     // Shallow, not deep, reactivity: this list is thousands of entries and is
     // read-only server state, so wrapping every entry in its own Proxy only to
     // have buildTree iterate them is pure overhead.
@@ -535,12 +537,32 @@ export function useWorkspaceData() {
   }
 
   const loading = computed(() => entriesQuery.isPending.value || workspacesQuery.isPending.value);
-  const error = computed(
-    () =>
-      (workspacesQuery.error.value as Error | null)?.message ??
-      (entriesQuery.error.value as Error | null)?.message ??
-      null,
-  );
+
+  // Why the open workspace's own reads failed (see workspaceLoadFailure).
+  //
+  // The last failure is held until a fetch actually succeeds. A refetch of a
+  // query with no data puts it back to "pending" and clears its error, and a
+  // refetch happens whenever anything new subscribes or the window regains
+  // focus — so reading the error directly flickered between this state and the
+  // loading skeleton, and could loop: the state mounting a subscriber, which
+  // refetched, which unmounted the state.
+  const lastLoadError = shallowRef<{ workspaceId: string; err: unknown } | null>(null);
+  watchEffect(() => {
+    const id = workspaceId.value;
+    const err = entriesQuery.error.value ?? metaQuery.error.value;
+    if (id && err) lastLoadError.value = { workspaceId: id, err };
+    else if (entriesQuery.isSuccess.value && metaQuery.isSuccess.value) lastLoadError.value = null;
+  });
+  const loadFailure = computed<WorkspaceLoadFailure | null>(() => {
+    const last = lastLoadError.value;
+    if (!last || last.workspaceId !== workspaceId.value) return null;
+    return workspaceLoadFailure(last.err, !!entriesQuery.data.value);
+  });
+  const retrying = computed(() => entriesQuery.isFetching.value || metaQuery.isFetching.value);
+  function retry() {
+    void entriesQuery.refetch();
+    void metaQuery.refetch();
+  }
 
   return {
     workspace,
@@ -556,7 +578,9 @@ export function useWorkspaceData() {
     usage,
     viewOnly,
     loading,
-    error,
+    loadFailure,
+    retrying,
+    retry,
     tree,
     selectedPath,
     selectedEntry,
