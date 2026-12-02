@@ -46,7 +46,7 @@ const snippets = computed(() => {
     claude: {
       label: "Terminal",
       code: `claude mcp add --transport http treehouse ${mcpUrl.value} \\\n  --header "x-api-key: ${key}"`,
-      hint: "Run this once in a terminal. Claude Code then has Treehouse in every session.",
+      hint: "Run this in a terminal from your project. Add --scope user to have it in every project.",
     },
     mcp: {
       label: "MCP config",

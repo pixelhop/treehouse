@@ -303,11 +303,12 @@ const selectedWorkspace = computed(() => workspaces.value.find((w) => w.id === s
 const keyAccess = ref<"write" | "read">("write");
 const keyFolder = ref("");
 const limitsOpen = ref(false);
-// "One folder" chosen with none picked. Only holds the button while the limits
-// are open: collapsed, nothing says "folder", and the key is workspace-wide.
+// "One folder" chosen with none picked. Holds the button even with the limits
+// collapsed: they still apply then, and connecting would mint a workspace-wide
+// key for someone who asked for one folder.
 const limitsIncomplete = ref(false);
 const connectBlocked = computed(
-  () => submitting.value || !selectedId.value || (limitsOpen.value && limitsIncomplete.value),
+  () => submitting.value || !selectedId.value || limitsIncomplete.value,
 );
 const limitFolders = ref<string[]>([]);
 const limitsSet = computed(() => keyAccess.value === "read" || !!keyFolder.value);

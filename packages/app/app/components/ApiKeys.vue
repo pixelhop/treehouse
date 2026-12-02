@@ -65,18 +65,20 @@ function reachOf(reach: string | null) {
 }
 
 const createMutation = useMutation({
-  mutationFn: () =>
+  // The scope is passed in, not read back after: the form stays editable while
+  // the request runs, and the reveal must show what was actually minted.
+  mutationFn: (scope: { access: "write" | "read"; reach: string | null }) =>
     api.createKey(name.value.trim() || "treehouse-key", actorType.value, {
-      access: keyAccess.value,
-      ...reachOf(keyReach.value),
+      access: scope.access,
+      ...reachOf(scope.reach),
     }),
-  onSuccess: (created) => {
+  onSuccess: (created, scope) => {
     justCreated.value = {
       key: created.key,
       name: created.name,
       actorType: created.actorType === "human" ? "human" : "agent",
-      access: keyAccess.value,
-      reach: keyReach.value,
+      access: scope.access,
+      reach: scope.reach,
     };
     revealCopied.value = false;
     view.value = "created";
@@ -92,7 +94,7 @@ const createMutation = useMutation({
 const creating = computed(() => createMutation.isPending.value);
 function create() {
   errorMsg.value = null;
-  createMutation.mutate();
+  createMutation.mutate({ access: keyAccess.value, reach: keyReach.value });
 }
 function startCreate() {
   errorMsg.value = null;

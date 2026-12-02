@@ -9,6 +9,7 @@ export function useCopy(resetMs = 1600) {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   async function copy(text: string): Promise<boolean> {
+    copied.value = false;
     failed.value = false;
     try {
       await navigator.clipboard.writeText(text);

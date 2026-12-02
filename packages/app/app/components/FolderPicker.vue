@@ -48,7 +48,7 @@ const at = ref(parentOf(selected.value));
 const query = ref("");
 // A different workspace's folders: don't leave the view inside one that's gone.
 watch(childrenOf, (map) => {
-  if (at.value && !map.has(parentOf(at.value))) at.value = "";
+  if (at.value && !map.get(parentOf(at.value))?.includes(at.value)) at.value = "";
 });
 
 // "Workspace", then each folder down to where you are; the last is current.
@@ -121,7 +121,9 @@ function pickFirst() {
 
 <template>
   <div class="overflow-hidden rounded-md border border-border bg-surface">
-    <label class="flex items-center gap-2 border-b border-border px-3">
+    <label
+      class="flex items-center gap-2 border-b border-border px-3 focus-within:ring-2 focus-within:ring-accent/40 focus-within:ring-inset"
+    >
       <IconSearch class="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden="true" />
       <input
         v-model="query"
