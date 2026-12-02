@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import IconBack from "~icons/solar/alt-arrow-left-linear";
+import IconClose from "~icons/solar/close-linear";
 import { collectFolderPaths } from "~/utils/treehouse";
+import { FOCUSABLE_SELECTOR } from "~/utils/focusTrap";
+import { describeKeyReach } from "~/utils/keyReach";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import type { ApiKeyInfo } from "~/composables/useTreehouseApi";
 import { ACTIVE_WS_KEY } from "~/utils/workspaceState";
@@ -22,8 +26,24 @@ const keyAccess = ref<"write" | "read">("write");
 const keyReach = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 
-// The plaintext key + its setup snippets, shown exactly once after creation.
-const justCreated = ref<{ key: string; name: string; actorType: string } | null>(null);
+// The panel works in place: your keys, then "New key" swaps in the form, and
+// creating swaps in the one-time reveal. No dialog stacked on a dialog.
+type View = "list" | "create" | "created";
+const view = ref<View>("list");
+const titles: Record<View, string> = {
+  list: "Agents & API keys",
+  create: "New API key",
+  created: "Your key is ready",
+};
+
+// The plaintext key and what it was made to do, shown exactly once after creation.
+const justCreated = ref<{
+  key: string;
+  name: string;
+  actorType: "agent" | "human";
+  access: "write" | "read";
+  reach: string | null;
+} | null>(null);
 
 const keysQuery = useQuery({
   queryKey: ["keys"],
@@ -45,13 +65,23 @@ function reachOf(reach: string | null) {
 }
 
 const createMutation = useMutation({
-  mutationFn: () =>
+  // The scope is passed in, not read back after: the form stays editable while
+  // the request runs, and the reveal must show what was actually minted.
+  mutationFn: (scope: { access: "write" | "read"; reach: string | null }) =>
     api.createKey(name.value.trim() || "treehouse-key", actorType.value, {
-      access: keyAccess.value,
-      ...reachOf(keyReach.value),
+      access: scope.access,
+      ...reachOf(scope.reach),
     }),
-  onSuccess: (created) => {
-    justCreated.value = { key: created.key, name: created.name, actorType: created.actorType };
+  onSuccess: (created, scope) => {
+    justCreated.value = {
+      key: created.key,
+      name: created.name,
+      actorType: created.actorType === "human" ? "human" : "agent",
+      access: scope.access,
+      reach: scope.reach,
+    };
+    revealCopied.value = false;
+    view.value = "created";
     name.value = "";
     keyAccess.value = "write";
     keyReach.value = null;
@@ -64,12 +94,48 @@ const createMutation = useMutation({
 const creating = computed(() => createMutation.isPending.value);
 function create() {
   errorMsg.value = null;
-  createMutation.mutate();
+  createMutation.mutate({ access: keyAccess.value, reach: keyReach.value });
 }
+function startCreate() {
+  errorMsg.value = null;
+  view.value = "create";
+}
+
+// Leaving the reveal loses the key for good. Leaving without copying anything
+// is far more likely a slip than a choice, so ask once.
+const revealCopied = ref(false);
+function mayLeave() {
+  // Mid-create, leaving would mint a key whose secret is never shown.
+  if (creating.value) return false;
+  return (
+    view.value !== "created" ||
+    revealCopied.value ||
+    confirm("Close without copying the key? You won't be able to see it again.")
+  );
+}
+const emit = defineEmits<{ undo: []; close: [] }>();
+function close() {
+  if (mayLeave()) emit("close");
+}
+function backToList() {
+  if (!mayLeave()) return;
+  justCreated.value = null;
+  errorMsg.value = null;
+  view.value = "list";
+}
+
+// Each view swap replaces what had focus; put it on the first thing to do there
+// (the name field, the Copy button), or back on "New key".
+const body = ref<HTMLElement | null>(null);
+const newKeyButton = ref<HTMLButtonElement | null>(null);
+watch(view, async (v) => {
+  await nextTick();
+  if (v === "list") newKeyButton.value?.focus();
+  else body.value?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)?.focus();
+});
 
 // "Undo changes…" opens the undo dialog for this key in the workspace that's
 // open. Keys scoped to another workspace have nothing here to undo.
-const emit = defineEmits<{ undo: [] }>();
 const restoreTo = useRestoreTo();
 const ws = useWorkspaceData();
 const viewOnly = ws.viewOnly;
@@ -100,145 +166,133 @@ function revoke(id: string) {
   revokeMutation.mutate(id);
 }
 
-const mcpSnippet = computed(() =>
-  justCreated.value
-    ? `claude mcp add --transport http treehouse ${mcpUrl} --header "x-api-key: ${justCreated.value.key}"`
-    : "",
-);
-const cliSnippet = computed(() =>
-  justCreated.value
-    ? `export TREEHOUSE_API_BASE="${apiUrl}"\nexport TREEHOUSE_WORKSPACE_ID="<workspace-id>"  # the workspace to sync into\nexport TREEHOUSE_API_KEY="${justCreated.value.key}"\ntreehouse sync ./my-folder --watch`
-    : "",
-);
+const workspaceNames = computed(() => new Map(ws.workspaces.value.map((w) => [w.id, w.name])));
+const reachLabel = (k: ApiKeyInfo) =>
+  describeKeyReach(k.metadata, workspaceNames.value, activeWorkspaceId.value);
+
+// The CLI syncs one workspace; the setup command names the one that's open.
+const openWorkspace = computed(() => {
+  const w = ws.workspaces.value.find((x) => x.id === activeWorkspaceId.value) ?? ws.workspace.value;
+  return w ? { id: w.id, name: w.name } : null;
+});
 </script>
 
 <template>
-  <section class="space-y-4">
-    <div>
-      <p class="text-xs uppercase tracking-[0.2em] text-fg-subtle">Agents</p>
-      <h3 class="text-lg font-semibold text-fg">Connect agents &amp; the CLI</h3>
-    </div>
-
-    <div class="space-y-2">
-      <p class="text-sm text-fg-muted">
-        Add Treehouse to your agent as a remote MCP server. It opens your browser so you can sign in
-        and name the connection — there's no key to copy.
-      </p>
-      <pre class="overflow-auto rounded bg-neutral-900 p-3 text-xs text-neutral-100">{{
-        oauthSnippet
-      }}</pre>
-      <p class="text-xs text-fg-subtle">
-        Other agents: add <code class="font-mono">{{ mcpUrl }}</code> as a remote (HTTP) MCP server.
-      </p>
-    </div>
-
-    <McpConnections />
-
-    <hr class="border-border" />
-
-    <div>
-      <p class="text-sm font-medium text-fg">API keys</p>
-      <p class="text-sm text-fg-muted">
-        For the sync CLI, and agents that can't sign in through a browser.
-      </p>
-    </div>
-
-    <div
-      v-if="error"
-      class="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger"
+  <ModalSurface
+    :label="titles[view]"
+    placement="wide-sheet"
+    panel-class="rounded-t-xl sm:mt-[10dvh] sm:rounded-xl"
+    @close="close"
+  >
+    <header
+      class="sticky top-0 z-10 flex items-center gap-1 border-b border-border bg-surface py-2.5 pr-2.5 pl-5"
+      :class="{ 'pl-2.5': view === 'create' }"
     >
-      {{ error }}
-    </div>
-
-    <!-- create -->
-    <form class="space-y-3" @submit.prevent="create">
-      <label class="block text-sm">
-        <span class="mb-1 block text-fg-muted">Name</span>
-        <input
-          v-model="name"
-          placeholder="my-laptop / claude-code"
-          class="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-fg outline-none focus:border-accent"
-        />
-      </label>
-      <label class="block text-sm">
-        <span class="mb-1 block text-fg-muted">Used by</span>
-        <select
-          v-model="actorType"
-          class="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-fg outline-none focus:border-accent"
-        >
-          <option value="agent">Agent (MCP)</option>
-          <option value="human">Human (CLI)</option>
-        </select>
-      </label>
-      <KeyScopeFields
-        v-model:access="keyAccess"
-        v-model:folder="keyReach"
-        :folders="workspaceFolders"
-        all-workspaces
-      />
       <button
-        type="submit"
-        :disabled="creating"
-        class="w-full rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-fg transition hover:bg-accent/90 disabled:opacity-50"
+        v-if="view === 'create'"
+        type="button"
+        class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-fg-muted transition hover:bg-surface-2 hover:text-fg"
+        aria-label="Back to API keys"
+        @click="backToList"
       >
-        {{ creating ? "Creating…" : "Create key" }}
+        <IconBack class="h-4 w-4" aria-hidden="true" />
       </button>
-    </form>
-
-    <!-- list -->
-    <div v-if="loading" class="text-sm text-fg-subtle">Loading keys…</div>
-    <ul v-else-if="keys.length" class="divide-y divide-border text-sm">
-      <ApiKeyRow
-        v-for="k in keys"
-        :key="k.id"
-        :api-key="k"
-        :can-undo="canUndo(k)"
-        @undo="undo(k)"
-        @revoke="revoke(k.id)"
-      />
-    </ul>
-    <p v-else class="text-sm text-fg-subtle">No keys yet.</p>
-
-    <!-- display-once modal -->
-    <div
-      v-if="justCreated"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-    >
-      <div
-        class="w-full max-w-2xl space-y-4 rounded-xl border border-border bg-surface p-6 shadow-xl"
+      <h2 class="min-w-0 flex-1 truncate text-base font-semibold text-fg">{{ titles[view] }}</h2>
+      <button
+        type="button"
+        class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-fg-muted transition hover:bg-surface-2 hover:text-fg"
+        aria-label="Close"
+        @click="close"
       >
-        <h4 class="text-lg font-semibold text-fg">Key created — copy it now</h4>
-        <p class="text-sm text-warning">
-          This is the only time the full key is shown. Store it somewhere safe.
-        </p>
-        <code
-          class="block overflow-auto rounded bg-neutral-900 p-3 font-mono text-sm text-emerald-300"
-          >{{ justCreated.key }}</code
-        >
+        <IconClose class="h-4 w-4" aria-hidden="true" />
+      </button>
+    </header>
 
-        <div>
-          <p class="mb-1 text-xs uppercase tracking-wider text-fg-subtle">Claude Code (MCP)</p>
-          <pre class="overflow-auto rounded bg-neutral-900 p-3 text-xs text-neutral-100">{{
-            mcpSnippet
-          }}</pre>
-        </div>
-        <div>
-          <p class="mb-1 text-xs uppercase tracking-wider text-fg-subtle">Sync CLI</p>
-          <pre class="overflow-auto rounded bg-neutral-900 p-3 text-xs text-neutral-100">{{
-            cliSnippet
-          }}</pre>
-        </div>
+    <div ref="body" class="px-5 pt-5 pb-6">
+      <!-- Your agents and keys -->
+      <template v-if="view === 'list'">
+        <section aria-labelledby="keys-agents-heading">
+          <h3 id="keys-agents-heading" class="text-sm font-semibold text-fg">Agents</h3>
+          <p class="mt-1 text-sm text-fg-muted">
+            Add Treehouse to Claude Code with this command. Your browser opens so you can sign in
+            and name the connection, so there's no key to copy.
+          </p>
+          <CodeBlock class="mt-3" :code="oauthSnippet" label="Terminal" />
+          <p class="mt-2 text-xs text-fg-muted">
+            Other agents: add
+            <code class="font-mono break-all text-fg">{{ mcpUrl }}</code>
+            as a remote (HTTP) MCP server.
+          </p>
+          <McpConnections />
+        </section>
 
-        <div class="flex justify-end">
-          <button
-            type="button"
-            class="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-fg hover:bg-accent/90"
-            @click="justCreated = null"
+        <section aria-labelledby="keys-keys-heading" class="mt-7 border-t border-border pt-6">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <h3 id="keys-keys-heading" class="text-sm font-semibold text-fg">API keys</h3>
+              <p class="mt-1 text-sm text-fg-muted">
+                For the sync CLI, and agents that can't sign in through a browser.
+              </p>
+            </div>
+            <button
+              ref="newKeyButton"
+              type="button"
+              class="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-fg transition hover:bg-surface-2"
+              @click="startCreate"
+            >
+              New key
+            </button>
+          </div>
+
+          <div
+            v-if="error"
+            class="mt-3 rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger"
           >
-            I've copied it
-          </button>
-        </div>
-      </div>
+            {{ error }}
+          </div>
+          <p v-if="loading" class="mt-3 text-sm text-fg-subtle">Loading keys…</p>
+          <ul v-else-if="keys.length" class="mt-2 divide-y divide-border">
+            <ApiKeyRow
+              v-for="k in keys"
+              :key="k.id"
+              :api-key="k"
+              :can-undo="canUndo(k)"
+              :reach="reachLabel(k)"
+              @undo="undo(k)"
+              @revoke="revoke(k.id)"
+            />
+          </ul>
+          <p v-else class="mt-3 text-sm text-fg-subtle">No keys yet.</p>
+        </section>
+      </template>
+
+      <!-- A new key: what to call it, who it acts as, what it may do -->
+      <NewKeyForm
+        v-else-if="view === 'create'"
+        v-model:name="name"
+        v-model:actor-type="actorType"
+        v-model:access="keyAccess"
+        v-model:reach="keyReach"
+        :folders="workspaceFolders"
+        :creating="creating"
+        :error="error"
+        @submit="create"
+        @cancel="backToList"
+      />
+
+      <!-- The one time the key is shown -->
+      <NewKeyReveal
+        v-else-if="justCreated"
+        v-model:copied="revealCopied"
+        :api-key="justCreated.key"
+        :name="justCreated.name"
+        :actor-type="justCreated.actorType"
+        :access="justCreated.access"
+        :reach="justCreated.reach"
+        :workspace="openWorkspace"
+        :api-url="apiUrl as string"
+        @done="backToList"
+      />
     </div>
-  </section>
+  </ModalSurface>
 </template>

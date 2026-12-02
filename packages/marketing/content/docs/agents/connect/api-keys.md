@@ -4,7 +4,7 @@ navTitle: API keys
 description: Create a key for the sync CLI or an agent that can't sign in through a browser, see what each key can reach, and revoke the ones you no longer need.
 type: how-to
 position: 6
-updated: 2026-10-30
+updated: 2026-12-02
 related:
   - /docs/agents/connect/connected-agents
   - /docs/agents/connect/claude-code
@@ -23,14 +23,15 @@ An agent that supports signing in through the browser can connect to the MCP ser
 ## Create a key
 
 1. In the web app, open the account menu at the bottom of the sidebar and choose **Agents & API keys**.
-2. Under **API keys**, enter a **Name**. This is the label the [activity feed](/docs/sharing/activity) shows next to everything the key does, so name it after the agent or machine: `claude-code`, `inbox-filer`, `build-server`.
-3. Choose **Used by**:
-   - **Agent (MCP)** for an agent. Its changes are marked as an agent's.
-   - **Human (CLI)** for your own scripts and tools. Its changes are marked as yours.
-4. Choose its **Access** and **Reach**. See [limit what a key can do](#limit-what-a-key-can-do).
-5. Select **Create key**.
-6. Copy the key, and the ready-made command for Claude Code or the sync CLI if you need them.
-7. Select **I've copied it**. The full key is never shown again.
+2. Under **API keys**, select **New key**.
+3. Enter a **Name**. This is the label the [activity feed](/docs/sharing/activity) shows next to everything the key does, so name it after the agent or machine: `claude-code`, `inbox-filer`, `build-server`.
+4. Choose **Used by**:
+   - **Agent** for an agent. Its changes are marked as an agent's.
+   - **Human** for the sync CLI and your own scripts. Its changes are marked as yours.
+5. Choose its **Access** and **Reach**. See [limit what a key can do](#limit-what-a-key-can-do).
+6. Select **Create key**.
+7. Copy the key, and the ready-made setup for Claude Code, other agents or the sync CLI if you need it.
+8. Select **Done**. The full key is never shown again.
 
 ::callout{type="tip" title="One key per agent"}
 Give each agent its own key. You can then see exactly what each one did, and revoke one without disconnecting the others.
@@ -38,7 +39,7 @@ Give each agent its own key. You can then see exactly what each one did, and rev
 
 ## What a key can reach
 
-Keys you create under **API keys** in the web app reach **All your workspaces** unless you choose otherwise: they work in every workspace you belong to, and agents using them choose a workspace per request. Choose **This workspace** to tie a key to the one that's open.
+Keys you create under **API keys** in the web app reach **All workspaces** unless you choose otherwise: they work in every workspace you belong to, and agents using them choose a workspace per request. Choose **This workspace** to tie a key to the one that's open.
 
 The desktop app and the sync CLI get a different kind of key when you approve them in the browser. Those are tied to the one workspace you chose, and are named **Treehouse Desktop** or **treehouse-cli** in your list.
 
@@ -48,10 +49,10 @@ Either way, a key can do what you can do in that workspace, and no more. It can'
 
 A key can have less access than you. Giving an agent only what it needs makes it safe to leave running.
 
-| Setting               | What it does                                                                                                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Access: Read only** | The key can read and comment, but can't create, change, move, delete or restore anything.                                                                                       |
-| **Reach: a folder**   | The key can only reach that folder and what's inside it, in the workspace that's open. Everything else is out of reach, and it can't change the workspace's name or appearance. |
+| Setting               | What it does                                                                                                                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Access: Read only** | The key can read and comment, but can't create, change, move, delete or restore anything.                                                                                                                                      |
+| **Reach: One folder** | The key can only reach that folder and what's inside it, in the workspace that's open. Browse to the folder or search for it by name. Everything else is out of reach, and it can't change the workspace's name or appearance. |
 
 The limits show next to the key in your list. To change them, revoke the key and create a new one.
 

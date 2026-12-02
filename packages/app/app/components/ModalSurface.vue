@@ -21,7 +21,7 @@ const props = withDefaults(
     /** Accessible name. Required — an unnamed dialog is announced as nothing. */
     label: string;
     /** Where the panel sits. Presets, so the callers stay declarative. */
-    placement?: "sheet" | "top-right" | "top-left" | "top-bar-menu" | "point";
+    placement?: "sheet" | "wide-sheet" | "top-right" | "top-left" | "top-bar-menu" | "point";
     /** For `point`: where the panel's top-left corner goes (a context menu's pointer, a button's corner). Kept on screen. */
     at?: { x: number; y: number };
     /** Extra classes for the panel itself. */
@@ -116,6 +116,8 @@ const placementClass = computed(
   () =>
     ({
       sheet: "inset-x-0 bottom-0 sm:inset-0 sm:m-auto sm:h-fit sm:max-w-md",
+      // A sheet with room for a command or a key on one line.
+      "wide-sheet": "inset-x-0 bottom-0 sm:inset-0 sm:m-auto sm:h-fit sm:max-w-xl",
       "top-right": "top-14 right-2 left-2 sm:left-auto sm:w-72",
       "top-left": "top-14 left-2 w-64",
       // The top bar's "⋯" menu: full width on a phone, and on anything wider a
