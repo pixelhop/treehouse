@@ -54,20 +54,25 @@ const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 </script>
 
 <template>
-  <div class="space-y-2">
-    <p class="text-sm font-medium text-fg">Connected agents</p>
+  <!-- Nothing until something's connected: the command above is the empty state. -->
+  <div v-if="connections.length || errorMsg" class="mt-4">
+    <p class="text-xs font-medium text-fg-muted">Connected</p>
     <div
       v-if="errorMsg"
-      class="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger"
+      class="mt-2 rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger"
     >
       {{ errorMsg }}
     </div>
-    <div v-if="query.isPending.value" class="text-sm text-fg-subtle">Loading…</div>
-    <ul v-else-if="connections.length" class="divide-y divide-border text-sm">
-      <li v-for="c in connections" :key="c.id" class="flex items-center justify-between gap-3 py-2">
+    <ul class="divide-y divide-border">
+      <li
+        v-for="c in connections"
+        :key="c.id"
+        class="flex flex-wrap items-start gap-x-3 gap-y-1 py-3 sm:items-center"
+      >
+        <span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-agent sm:mt-0" aria-hidden="true" />
         <form
           v-if="editingId === c.id"
-          class="flex min-w-0 flex-1 items-center gap-2"
+          class="flex min-w-0 flex-1 items-center gap-1"
           @submit.prevent="saveRename(c.id)"
         >
           <input
@@ -76,37 +81,47 @@ const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
             aria-label="Connection name"
             class="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1 text-sm text-fg outline-none focus:border-accent"
           />
-          <button type="submit" class="text-xs font-medium text-accent">Save</button>
-          <button type="button" class="text-xs text-fg-muted" @click="editingId = null">
+          <button
+            type="submit"
+            class="rounded-md px-2 py-1 text-xs font-medium text-accent transition hover:bg-surface-2"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            class="rounded-md px-2 py-1 text-xs text-fg-muted transition hover:bg-surface-2 hover:text-fg"
+            @click="editingId = null"
+          >
             Cancel
           </button>
         </form>
         <template v-else>
-          <div class="min-w-0">
-            <p class="truncate text-fg">{{ c.name }}</p>
-            <p class="truncate text-xs text-fg-subtle">
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-medium text-fg">{{ c.name }}</p>
+            <p class="truncate text-xs text-fg-muted">
               <template v-if="c.clientName && c.clientName !== c.name"
                 >{{ c.clientName }} · </template
               >Connected {{ dateFmt.format(new Date(c.connectedAt)) }}
             </p>
           </div>
-          <div class="flex shrink-0 gap-3 text-xs">
+          <div class="flex w-full shrink-0 items-center gap-0.5 pl-3 sm:w-auto sm:pl-0">
             <button
               type="button"
-              class="text-fg-muted hover:text-fg"
+              class="rounded-md px-2 py-1 text-xs text-fg-muted transition hover:bg-surface-2 hover:text-fg"
               @click="startRename(c.id, c.name)"
             >
               Rename
             </button>
-            <button type="button" class="text-danger" @click="disconnect(c.id, c.name)">
+            <button
+              type="button"
+              class="rounded-md px-2 py-1 text-xs text-fg-muted transition hover:bg-danger/10 hover:text-danger"
+              @click="disconnect(c.id, c.name)"
+            >
               Disconnect
             </button>
           </div>
         </template>
       </li>
     </ul>
-    <p v-else class="text-sm text-fg-subtle">
-      None yet. Agents you connect show up here under the name you give them.
-    </p>
   </div>
 </template>

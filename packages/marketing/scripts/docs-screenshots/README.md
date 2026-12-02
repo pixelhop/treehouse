@@ -42,26 +42,26 @@ packages/marketing/scripts/docs-screenshots/shot.sh folder-calendar
 packages/marketing/scripts/docs-screenshots/shot.sh members "Who can see Acme Studio"
 ```
 
-| Image                  | Where                                                                                                                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `workspace-overview`   | Workspace root, README front page                                                                                                                                              |
-| `file-info`            | `Brand/tone-of-voice.md`, Info tab                                                                                                                                             |
-| `version-history`      | Same file, History tab, a version's actions menu open                                                                                                                          |
-| `comments`             | `Projects/Website relaunch/launch-announcement.md`, Comments tab                                                                                                               |
-| `markdown-editor`      | Same file, **Edit**                                                                                                                                                            |
-| `conflicted-copy`      | The conflicted copy of `Projects/Website relaunch/README.md`, Info tab                                                                                                         |
-| `folder-calendar`      | `Meetings/`                                                                                                                                                                    |
-| `folder-board`         | `Projects/Website relaunch/Tasks/`, sidebar and details panel hidden                                                                                                           |
-| `folder-board-colours` | `Projects/Social videos/`, sidebar and details hidden, **Fields** open                                                                                                         |
-| `share-panel`          | `Clients/Northwind/Deliverables/`                                                                                                                                              |
-| `public-share`         | The public share URL in a signed-out session (`SESS=visitor`), `october-report.html`                                                                                           |
-| `activity`             | The workspace's Activity page                                                                                                                                                  |
-| `members`              | Account menu, **Members** (cropped to "Who can see Acme Studio")                                                                                                               |
-| `api-keys`             | Account menu, **API keys**, create `claude-code` (cropped to "Key created — copy it now"). Replace the key text with `your-new-key-appears-here` in the page before capturing. |
-| `appearance`           | Account menu, **Appearance** (cropped to "Theme")                                                                                                                              |
-| `invite-link`          | Dashboard after **Create invite link** (cropped to "Invite someone to Acme Studio")                                                                                            |
-| `setup-card`           | Priya's own, empty workspace (cropped to "Let an agent set this up")                                                                                                           |
-| `device-approve`       | `POST /api/device/code`, then open its `verification_uri_complete` as Sam                                                                                                      |
+| Image                  | Where                                                                                                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace-overview`   | Workspace root, README front page                                                                                                                                                            |
+| `file-info`            | `Brand/tone-of-voice.md`, Info tab                                                                                                                                                           |
+| `version-history`      | Same file, History tab, a version's actions menu open                                                                                                                                        |
+| `comments`             | `Projects/Website relaunch/launch-announcement.md`, Comments tab                                                                                                                             |
+| `markdown-editor`      | Same file, **Edit**                                                                                                                                                                          |
+| `conflicted-copy`      | The conflicted copy of `Projects/Website relaunch/README.md`, Info tab                                                                                                                       |
+| `folder-calendar`      | `Meetings/`                                                                                                                                                                                  |
+| `folder-board`         | `Projects/Website relaunch/Tasks/`, sidebar and details panel hidden                                                                                                                         |
+| `folder-board-colours` | `Projects/Social videos/`, sidebar and details hidden, **Fields** open                                                                                                                       |
+| `share-panel`          | `Clients/Northwind/Deliverables/`                                                                                                                                                            |
+| `public-share`         | The public share URL in a signed-out session (`SESS=visitor`), `october-report.html`                                                                                                         |
+| `activity`             | The workspace's Activity page                                                                                                                                                                |
+| `members`              | Account menu, **Members** (cropped to "Who can see Acme Studio")                                                                                                                             |
+| `api-keys`             | Account menu, **Agents & API keys**, **New key**, create `claude-code` (cropped to "Your key is ready"). Replace the key text with `your-new-key-appears-here` in the page before capturing. |
+| `appearance`           | Account menu, **Appearance** (cropped to "Theme")                                                                                                                                            |
+| `invite-link`          | Dashboard after **Create invite link** (cropped to "Invite someone to Acme Studio")                                                                                                          |
+| `setup-card`           | Priya's own, empty workspace (cropped to "Let an agent set this up")                                                                                                                         |
+| `device-approve`       | `POST /api/device/code`, then open its `verification_uri_complete` as Sam                                                                                                                    |
 
 Whole-window shots are then cropped to the part of the UI their page is about,
 so they stay readable in the docs column (percentages of width and height,

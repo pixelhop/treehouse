@@ -955,27 +955,9 @@ async function newFolder() {
       <div v-if="menuOpen" class="fixed inset-0 z-40" @click="menuOpen = false" />
     </div>
 
-    <!-- Agents & API keys modal (OAuth connections + user-scoped keys; both reach every workspace) -->
-    <div
-      v-if="keysOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="keysOpen = false"
-    >
-      <div
-        class="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-surface p-6 shadow-xl"
-      >
-        <ApiKeys @undo="keysOpen = false" />
-        <div class="mt-4 flex justify-end">
-          <button
-            type="button"
-            class="rounded-md border border-border px-3 py-1.5 text-sm text-fg transition hover:bg-surface-2"
-            @click="keysOpen = false"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- Agents & API keys (OAuth connections + user-scoped keys; both reach every workspace).
+         It's its own dialog: closing it while a new key is unread needs asking first. -->
+    <ApiKeys v-if="keysOpen" @close="keysOpen = false" @undo="keysOpen = false" />
 
     <!-- Members of the CURRENT workspace (membership is per-workspace) -->
     <div
