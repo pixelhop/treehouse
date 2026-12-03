@@ -122,15 +122,22 @@ export async function serveBlob(event: H3Event, blob: OpenedBlob): Promise<numbe
  * its storage connection, and a chunk that fails authentication part way
  * through cuts the response off instead of leaving it hanging.
  */
+const CLIENT_GONE = new Set(["ERR_STREAM_PREMATURE_CLOSE", "ERR_STREAM_UNABLE_TO_PIPE"]);
+
 async function sendBody(event: H3Event, body: AsyncIterable<Uint8Array>): Promise<void> {
   try {
     await pipeline(Readable.from(body), event.node.res);
   } catch (err) {
+    // The client went away. Routine for media seeking and cancelled downloads,
+    // and for a client that fires a burst of reads and cancels them before the
+    // first byte: with nothing sent yet, rethrowing would log each one as an
+    // unhandled 500 to a client that is no longer there. pipeline reports a
+    // failing source with that source's own error, so these codes only ever
+    // mean the response closed early (or had closed before piping began).
+    if (CLIENT_GONE.has((err as NodeJS.ErrnoException).code ?? "")) return;
     // Nothing sent yet: an error response can still be written, so let the
     // route's error handling answer (a decrypt failure on the first chunk).
     if (!event.node.res.headersSent) throw err;
-    // The client went away. Routine for media seeking and cancelled downloads.
-    if ((err as NodeJS.ErrnoException).code === "ERR_STREAM_PREMATURE_CLOSE") return;
     // Mid-stream failure: the response has already been cut off, which the
     // client sees as a truncated transfer. The storage layer logged the cause.
     console.error("[serve-blob] response aborted part way through", err);
