@@ -94,6 +94,29 @@ describe("serveBlob", () => {
     await expect(serveBlob(event, blob)).rejects.toThrow("chunk failed authentication");
   });
 
+  it("still fails a read whose storage stream closes early before anything is sent", async () => {
+    // Storage closing early raises the same code as a client hanging up.
+    const res = Object.assign(new PassThrough(), {
+      headersSent: false,
+      statusCode: 200,
+      setHeader() {},
+    });
+    res.resume();
+    const event = { node: { req: { headers: {} }, res } } as unknown as H3Event;
+    const closed = Object.assign(new Error("Premature close"), {
+      code: "ERR_STREAM_PREMATURE_CLOSE",
+    });
+    const blob = {
+      size: 3,
+      contentType: "x",
+      range: null,
+      body: {
+        [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(closed) }),
+      } as AsyncIterable<Uint8Array>,
+    };
+    await expect(serveBlob(event, blob)).rejects.toBe(closed);
+  });
+
   it("closes the storage body after a 416", async () => {
     let closed = 0;
     const res = Object.assign(new PassThrough(), {
