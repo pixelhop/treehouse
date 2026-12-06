@@ -64,6 +64,11 @@ env:
   # the trytree.house site's script. Production only, like PostHog, so preview
   # and staging visits are not counted as production traffic.
   NUXT_PUBLIC_PLAUSIBLE_SCRIPT_ID: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/staging' && 'pa-OirF1Eoh4Iqm7TJJE9RW2' || '' }}
+  # OpenAnalytics page counts on the marketing site and docs
+  # (packages/marketing/app/plugins/open-analytics.client.ts), run alongside
+  # Plausible for now. Public: the id names the trytree.house site. Production
+  # only, like Plausible.
+  NUXT_PUBLIC_OPEN_ANALYTICS_SITE_ID: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/staging' && '589271d9-94c6-4c1b-aad7-5b164ccfb469' || '' }}
   # Optional: source-map upload for readable stack traces. The app build no-ops
   # the upload without both values.
   POSTHOG_CLI_TOKEN: ${{ secrets.POSTHOG_CLI_TOKEN }}
