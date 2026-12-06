@@ -68,7 +68,7 @@ env:
   # (packages/marketing/app/plugins/open-analytics.client.ts), run alongside
   # Plausible for now. Public: the id names the trytree.house site. Production
   # only, like Plausible.
-  NUXT_PUBLIC_OPEN_ANALYTICS_SITE_ID: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/staging' && '__OPEN_ANALYTICS_SITE_ID__' || '' }}
+  NUXT_PUBLIC_OPEN_ANALYTICS_SITE_ID: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/staging' && '589271d9-94c6-4c1b-aad7-5b164ccfb469' || '' }}
   # Optional: source-map upload for readable stack traces. The app build no-ops
   # the upload without both values.
   POSTHOG_CLI_TOKEN: ${{ secrets.POSTHOG_CLI_TOKEN }}
