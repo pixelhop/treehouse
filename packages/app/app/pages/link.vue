@@ -303,6 +303,13 @@ const selectedWorkspace = computed(() => workspaces.value.find((w) => w.id === s
 const keyAccess = ref<"write" | "read">("write");
 const keyFolder = ref("");
 const limitsOpen = ref(false);
+// "One folder" chosen with none picked. Holds the button even with the limits
+// collapsed: they still apply then, and connecting would mint a workspace-wide
+// key for someone who asked for one folder.
+const limitsIncomplete = ref(false);
+const connectBlocked = computed(
+  () => submitting.value || !selectedId.value || limitsIncomplete.value,
+);
 const limitFolders = ref<string[]>([]);
 const limitsSet = computed(() => keyAccess.value === "read" || !!keyFolder.value);
 // Only a different workspace clears the folder: collapsing the section must not
@@ -727,6 +734,7 @@ function syncNext(workspaceId: string) {
               <KeyScopeFields
                 v-model:access="keyAccess"
                 v-model:folder="keyFolder"
+                v-model:incomplete="limitsIncomplete"
                 class="mt-3"
                 :folders="limitFolders"
               />
@@ -736,7 +744,7 @@ function syncNext(workspaceId: string) {
 
             <button
               type="button"
-              :disabled="submitting || !selectedId"
+              :disabled="connectBlocked"
               class="mt-7 flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-accent-fg transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
               @click="connect"
             >

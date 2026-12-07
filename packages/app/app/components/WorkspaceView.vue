@@ -460,24 +460,20 @@ function onCrumb(crumb: Crumb | null) {
   void ws.select(crumb && { path: crumb.path, isDir: crumb.isDir });
 }
 
+// The route names a path that is neither a known file nor a known folder.
+const unplaced = computed(
+  () => !!ws.selectedPath.value && !ws.selectedEntry.value && !ws.selectedFolder.value,
+);
 // A path we can't place yet: the file list is still loading (a deep link or a
 // reload with a cold cache). Shown as loading, not as missing — before the list
 // arrives every path looks absent.
-const resolvingPath = computed(
-  () =>
-    ws.loading.value &&
-    !!ws.selectedPath.value &&
-    !ws.selectedEntry.value &&
-    !ws.selectedFolder.value,
-);
+const resolvingPath = computed(() => ws.loading.value && unplaced.value);
+// The workspace itself couldn't be opened (no access, gone, or unreachable).
+// Every path looks absent then too, so the template checks this before
+// anything can say a FILE is missing — see WorkspaceUnavailable.
+const failure = computed(() => ws.loadFailure.value);
 // A path that isn't a known file or folder (e.g. a deleted/bad link).
-const notFound = computed(
-  () =>
-    !ws.loading.value &&
-    !!ws.selectedPath.value &&
-    !ws.selectedEntry.value &&
-    !ws.selectedFolder.value,
-);
+const notFound = computed(() => !ws.loading.value && unplaced.value);
 
 // Full-bleed kinds (utils/viewers.ts) get the whole canvas, with no prose
 // container or padding — including a folder's default page (the README/Files
@@ -701,7 +697,7 @@ async function copyPath() {
     <template #breadcrumb>
       <PathBreadcrumb
         :root-label="ws.workspace.value?.name ?? 'Workspace'"
-        :crumbs="crumbs"
+        :crumbs="failure ? [] : crumbs"
         leaf-title="Show in file tree"
         @select="onCrumb($event)"
       />
@@ -766,7 +762,7 @@ async function copyPath() {
         <component :is="runScripts ? IconStop : IconPlay" class="h-4 w-4 shrink-0 text-fg-subtle" />
         {{ runScripts ? "Stop scripts" : "Run scripts" }}
       </button>
-      <button type="button" :class="menuItemClass" @click="ws.refresh()">
+      <button v-if="!failure" type="button" :class="menuItemClass" @click="ws.refresh()">
         <IconRefresh class="h-4 w-4 shrink-0 text-fg-subtle" />
         Refresh
       </button>
@@ -798,6 +794,7 @@ async function copyPath() {
     </template>
     <template #trailing>
       <button
+        v-if="!failure"
         type="button"
         :title="rightOpen ? 'Hide details' : 'Show details'"
         class="grid h-9 w-9 shrink-0 place-items-center rounded-md transition hover:bg-surface-2 lg:h-8 lg:w-8"
@@ -813,20 +810,24 @@ async function copyPath() {
        is the first thing seen, and above the error slot because a billing state
        is the likely CAUSE of any write error below it. -->
   <BillingBanner
-    v-if="ws.usage.value && ws.workspaceId.value"
+    v-if="!failure && ws.usage.value && ws.workspaceId.value"
     :workspace-id="ws.workspaceId.value"
     :billing="ws.usage.value.billing"
   />
 
-  <div
-    v-if="ws.error.value"
-    class="mx-4 mt-3 rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger"
-  >
-    {{ ws.error.value }}
+  <!-- The workspace can't be opened at all: say why, in place of the page. -->
+  <div v-if="failure" class="min-h-0 flex-1 overflow-y-auto">
+    <WorkspaceUnavailable
+      :failure="failure"
+      :workspace-id="ws.workspaceId.value"
+      :workspaces="ws.workspaces.value"
+      :retrying="ws.retrying.value"
+      @retry="ws.retry()"
+    />
   </div>
 
   <!-- Body: center viewer + right details -->
-  <div class="relative flex min-h-0 flex-1">
+  <div v-else class="relative flex min-h-0 flex-1">
     <!-- overflow-x-hidden, not overflow-auto: a single wide child (a markdown
          table, a long URL) used to slide the WHOLE document sideways, carrying
          headings and paragraphs off-screen with it. Wide children now scroll on

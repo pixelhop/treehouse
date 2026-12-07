@@ -50,6 +50,20 @@ export function planSlugFromSubscription(plan: string | null | undefined): PlanS
   return base === "grove" || base === "forest" ? base : null;
 }
 
+/**
+ * Extra `checkout.sessions.create` options for one plan.
+ *
+ * Promotion codes are offered on monthly plans and not on annual ones. A
+ * "free for N months" coupon is applied to every invoice raised inside its
+ * window, and an annual subscription raises a whole year's invoice on day one —
+ * so a three-month launch code would make the first YEAR free. Stripe can
+ * restrict a coupon to a product but not to a price, and each tier's monthly and
+ * annual prices share a product, so the restriction has to live here.
+ */
+export function checkoutSessionParamsFor(planName: string): Stripe.Checkout.SessionCreateParams {
+  return planName.endsWith("-annual") ? {} : { allow_promotion_codes: true };
+}
+
 let cachedClient: Stripe | null = null;
 
 /** The Stripe client, or null when this deployment has no Stripe configured. */
@@ -137,7 +151,8 @@ export function stripeBillingPlugin() {
       enabled: true,
       plans,
       /**
-       * Put the "Add promotion code" field on Stripe's checkout page.
+       * Put the "Add promotion code" field on Stripe's checkout page — for
+       * monthly plans only (see `checkoutSessionParamsFor`).
        *
        * Everything returned here is spread into `checkout.sessions.create`
        * except the handful of keys the plugin owns (mode, customer, the urls,
@@ -148,8 +163,8 @@ export function stripeBillingPlugin() {
        * only decides whether a customer is allowed to type one. Nothing is
        * discounted by default.
        */
-      getCheckoutSessionParams: () => ({
-        params: { allow_promotion_codes: true },
+      getCheckoutSessionParams: ({ plan }) => ({
+        params: checkoutSessionParamsFor(plan.name),
       }),
       /**
        * Who may act on an organization's subscription.

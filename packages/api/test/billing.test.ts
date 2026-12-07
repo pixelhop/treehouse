@@ -10,7 +10,8 @@ import "./env";
 // can cost someone access to their own files.
 
 const { usePrismaClient } = await import("db");
-const { planSlugFromSubscription } = await import("../server/utils/billing");
+const { planSlugFromSubscription, checkoutSessionParamsFor } =
+  await import("../server/utils/billing");
 const { recordStripeEvent, markStripeEventProcessed, subscriptionIdFromEvent } =
   await import("../server/utils/billing-events");
 const { subscriptionState, clearPlanCache, entitlementsForOrg, limitsForPlan, assignPlan } =
@@ -256,5 +257,20 @@ describe("downgrade ladder", () => {
     process.env.BILLING_ENABLED = "1";
     clearPlanCache();
     expect((await limitsForWorkspace(ws.id)).readOnly).toBe(false);
+  });
+});
+
+describe("promotion codes at checkout", () => {
+  it("offers the promotion code field on monthly plans", () => {
+    expect(checkoutSessionParamsFor("grove")).toEqual({ allow_promotion_codes: true });
+    expect(checkoutSessionParamsFor("forest")).toEqual({ allow_promotion_codes: true });
+  });
+
+  // A "free for three months" code covers every invoice in its window, and an
+  // annual plan bills the whole year up front — so the code would give the year
+  // away. Annual checkouts must not offer the field at all.
+  it("does not offer it on annual plans", () => {
+    expect(checkoutSessionParamsFor("grove-annual")).toEqual({});
+    expect(checkoutSessionParamsFor("forest-annual")).toEqual({});
   });
 });

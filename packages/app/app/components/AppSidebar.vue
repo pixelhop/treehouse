@@ -415,6 +415,8 @@ const readOnlyReason = "This workspace is read-only until its subscription is so
 /** Billing is a passing state, so its controls stay visible, greyed. A viewer's
  * isn't, so theirs are simply not offered (see the template). */
 const writesOff = computed(() => billingReadOnly.value || ws.viewOnly.value);
+// A workspace that didn't load has nothing to create into: no controls at all.
+const unloaded = computed(() => !!ws.loadFailure.value);
 
 // Nothing new can land in the folder that's open if it's view-only for this member.
 const targetBlocked = computed(() => billingReadOnly.value || !ws.canWritePath(targetDir.value));
@@ -529,7 +531,7 @@ async function newFolder() {
             : ""
         }}
       </p>
-      <div v-if="!ws.viewOnly.value" class="relative shrink-0">
+      <div v-if="!ws.viewOnly.value && !unloaded" class="relative shrink-0">
         <button
           type="button"
           :disabled="billingReadOnly"
@@ -708,7 +710,11 @@ async function newFolder() {
     </p>
 
     <!-- File tree (also the upload drop zone) -->
-    <UploadDropZone ref="dropZone" :dest-dir="targetDir" :disabled="writesOff || targetBlocked">
+    <UploadDropZone
+      ref="dropZone"
+      :dest-dir="targetDir"
+      :disabled="writesOff || unloaded || targetBlocked"
+    >
       <div ref="treeScroller" class="min-h-0 flex-1 overflow-auto px-2 pt-1 pb-2">
         <!-- The tree's root row. Every folder is selectable and carries a "New
              file in this folder" button; the workspace root had neither, so once
@@ -740,7 +746,7 @@ async function newFolder() {
             <span class="truncate">Files</span>
           </button>
           <button
-            v-if="!writesOff"
+            v-if="!writesOff && !unloaded"
             type="button"
             title="New file in the workspace root"
             class="grid h-6 w-6 place-items-center rounded text-fg-subtle opacity-0 transition group-hover:opacity-100 hover:bg-fg/10 hover:text-fg focus-visible:opacity-100"
@@ -760,6 +766,13 @@ async function newFolder() {
         />
         <p v-if="ws.loading.value && !ws.entries.value.length" class="px-1 text-sm text-fg-subtle">
           Loading…
+        </p>
+        <!-- Not loaded is not empty: "No files yet" over a workspace you can't
+             open sends you looking for an upload button. The page says why. -->
+        <p v-else-if="ws.loadFailure.value" class="px-1 text-sm text-fg-subtle">
+          {{
+            ws.loadFailure.value === "unavailable" ? "Couldn’t load files." : "No files to show."
+          }}
         </p>
         <!-- An empty workspace still renders the tree while the root's new-file
              row is open, so the very first file can be created inline. -->
@@ -942,27 +955,9 @@ async function newFolder() {
       <div v-if="menuOpen" class="fixed inset-0 z-40" @click="menuOpen = false" />
     </div>
 
-    <!-- Agents & API keys modal (OAuth connections + user-scoped keys; both reach every workspace) -->
-    <div
-      v-if="keysOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="keysOpen = false"
-    >
-      <div
-        class="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl border border-border bg-surface p-6 shadow-xl"
-      >
-        <ApiKeys @undo="keysOpen = false" />
-        <div class="mt-4 flex justify-end">
-          <button
-            type="button"
-            class="rounded-md border border-border px-3 py-1.5 text-sm text-fg transition hover:bg-surface-2"
-            @click="keysOpen = false"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- Agents & API keys (OAuth connections + user-scoped keys; both reach every workspace).
+         It's its own dialog: closing it while a new key is unread needs asking first. -->
+    <ApiKeys v-if="keysOpen" @close="keysOpen = false" @undo="keysOpen = false" />
 
     <!-- Members of the CURRENT workspace (membership is per-workspace) -->
     <div
