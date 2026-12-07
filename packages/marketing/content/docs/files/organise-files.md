@@ -32,7 +32,7 @@ To move something to the workspace root, drop it just above or below any top-lev
 Moving a folder moves everything inside it, along with its privacy setting and any icons inside it.
 
 ::callout{type="warning" title="Moving starts a new version count"}
-A moved or renamed file starts again at version 1 at its new path, and its **History** tab starts fresh. It keeps its **Created** date, and the move counts as its latest change. Earlier versions are still recorded against the old path in the [activity feed](/docs/sharing/activity), but you can't view or restore them from the file. Comments move with the file. A file's custom icon doesn't follow it when you move or rename the file on its own, so set it again afterwards.
+A moved or renamed file starts again at version 1 at its new path (or carries on from the path's last version, if a file was there before), and its **History** tab starts fresh. It keeps its **Created** date, and the move counts as its latest change. Earlier versions are still recorded against the old path in the [activity feed](/docs/sharing/activity), but you can't view or restore them from the file. Comments move with the file. A file's custom icon doesn't follow it when you move or rename the file on its own, so set it again afterwards.
 ::
 
 ## Reorder

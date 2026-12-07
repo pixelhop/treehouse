@@ -16,22 +16,22 @@ Treehouse never loses a write. Every surface (the web app, synced folders, MCP a
 
 | Situation                                   | Result                                                                                           |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| New file                                    | Created at version 1                                                                             |
+| New file                                    | Created at version 1, or one past the path's last version if it held a file before               |
 | Write with the current version as the base  | Saved; the version goes up by exactly one                                                        |
 | Write with a stale base, different content  | The file is untouched. Your bytes are saved as a **conflicted copy** and the response names it.  |
 | Write with a stale base, identical content  | Succeeds, returning the current version. No copy, no new version.                                |
-| Write to a file deleted since you read it   | The edit wins: the file is recreated at version 1 with your content                              |
+| Write to a file deleted since you read it   | The edit wins: the file is recreated with your content, at the path's next version               |
 | Partial edit with a stale base              | Applied to the current version if the text it replaces is unchanged; otherwise a conflicted copy |
 | Delete with the current version as the base | Deleted                                                                                          |
 | Delete with a stale base                    | Nothing is deleted (`412`, or an MCP error naming the current version)                           |
-| Move                                        | The file restarts at version 1 at its new path                                                   |
+| Move                                        | The file continues at its new path from that path's next version (1 if it never held a file)     |
 | Restore                                     | The old bytes become a new version on top of the history                                         |
 
 ## Versions
 
 A file's version is an integer that starts at 1 and goes up by one with each successful write. You get it back from every read (`X-Treehouse-Version` over REST, `version` from `read_file`) and every write.
 
-Version numbers are per path, and a path that is deleted and later recreated starts again at 1. When you need to name exact bytes, use the content hash (`X-Treehouse-Content-Hash`) instead: it is a SHA-256 of the content and is never reused.
+Version numbers are per path, and a path never hands out the same number twice: a file that is deleted and later recreated, or moved or restored into the path, carries on from the last version the path had. So a version you hold always means the bytes you saw. Files recreated before this rule could repeat a number, so when you need to name exact bytes, use the content hash (`X-Treehouse-Content-Hash`): it is a SHA-256 of the content.
 
 ## Compare-and-swap writes
 
@@ -77,11 +77,11 @@ The response tells you where your bytes went: `conflictCopyPath` from `write_fil
 
 A delete also takes a base version (`baseVersion` over MCP, `If-Match` over REST, both required). A stale delete loses: nothing is removed, and you learn the current version. Combined with "a write to a deleted file recreates it", this means an edit always beats a delete that didn't see it.
 
-A move creates the file at its new path and removes the old one in one step. The moved file starts at **version 1**, and the change feed records two events: a `delete` at the old path and a `move` at the new one. Comment threads move with the file. Over MCP a move applies to whatever the current version is; over REST you can pass `baseVersion` to make it conditional.
+A move creates the file at its new path and removes the old one in one step. The moved file gets its new path's next version (**version 1** if nothing was ever there), and the change feed records two events: a `delete` at the old path and a `move` at the new one. Comment threads move with the file. Over MCP a move applies to whatever the current version is; over REST you can pass `baseVersion` to make it conditional.
 
 ## Restores
 
-Restoring an old version never rewrites history. The old bytes are written as a new version at the top, attempted up to five times against the latest version if other writes are landing. If other writes keep winning after that, the restored content is saved as a conflicted copy instead. A restore of a file that has since been deleted recreates it at version 1.
+Restoring an old version never rewrites history. The old bytes are written as a new version at the top, attempted up to five times against the latest version if other writes are landing. If other writes keep winning after that, the restored content is saved as a conflicted copy instead. A restore of a file that has since been deleted recreates it at the path's next version.
 
 ## Plan limits
 
@@ -106,7 +106,7 @@ An agent and a person both edit `notes.md`, currently at version 4.
 4. The agent reads `notes.md` again (version 5), merges its change into the person's version, and writes with `baseVersion: 5`. It lands as version 6.
 5. The agent deletes its conflicted copy, since its content is now merged.
 
-Had the person's edit in step 2 been a delete instead, step 3 would have recreated `notes.md` at version 1 with the agent's content.
+Had the person's edit in step 2 been a delete instead, step 3 would have recreated `notes.md` at its next version with the agent's content.
 
 ## The recommended loop for agents
 

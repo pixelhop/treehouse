@@ -217,10 +217,10 @@ Creates a file, or replaces all of one. To change part of an existing text file,
 
 How `baseVersion` is handled:
 
-- **Omitted, path doesn't exist:** the file is created at version 1.
+- **Omitted, path doesn't exist:** the file is created at version 1, or, if the path held a file before, at one past that file's last version.
 - **Omitted, path exists:** if your content is byte-for-byte identical, the call succeeds and returns the existing version. If it differs, nothing is overwritten: your content is saved as a conflicted copy and the result is `ok: false`.
 - **Matches the current version:** the file is updated and the version goes up by one.
-- **Stale:** identical content succeeds without a new version; different content becomes a conflicted copy. If the file was deleted since you read it, your write recreates it at version 1.
+- **Stale:** identical content succeeds without a new version; different content becomes a conflicted copy. If the file was deleted since you read it, your write recreates it, at one past its last version.
 
 A file larger than the workspace's per-file limit is a hard error. A read-only workspace (lapsed subscription) is a hard error. [Versions and conflicts](/docs/agents/handbook/versions-and-conflicts) explains the rules in full.
 
@@ -260,7 +260,7 @@ How `baseVersion` is handled:
 - **A retry of an edit that already landed** (the same edit and `baseVersion`, sent again after a reply that never arrived): Treehouse checks the writes your key has made to the file since `baseVersion`. If one of them is exactly this edit, the call succeeds with the current version and writes nothing, even if other people have written since, so the edit isn't applied twice. (The most recent 20 of your writes since `baseVersion` are checked.) An identical change made by someone else doesn't count: your edit is then treated as a new one.
 - **A retry that can't be checked:** if your key has written the file since `baseVersion` but that write can't be compared with this edit (it was made to the first version of a conflicted copy, or to a very old version), nothing is written and you get `retry_unverifiable`. Re-read the file, and edit the current version if your change isn't there.
 
-The file must be UTF-8 text. A binary file (anything that isn't valid UTF-8, or contains a null byte) is a hard error: use `write_file` with `encoding: "base64"` instead. A missing file is a hard error, including one deleted since you read it: unlike `write_file`, `edit_file` never recreates a deleted file (use `write_file` if you mean to). An empty `oldString`, and an `oldString` identical to its `newString` are hard errors too. An edit that would make the file larger than the workspace's per-file limit is a hard error, refused before it is built. Otherwise the edited file is subject to the same storage, file-count and read-only checks as `write_file`.
+The file must be UTF-8 text. A binary file (anything that isn't valid UTF-8, or contains a null byte) is a hard error: use `write_file` with `encoding: "base64"` instead. A missing file is a hard error, including one deleted since you read it: unlike `write_file`, `edit_file` never recreates a deleted file (use `write_file` if you mean to). An empty `oldString`, an `oldString` identical to its `newString`, and an `oldString` or `newString` holding half of a character (a lone UTF-16 surrogate, such as one half of an emoji) are hard errors too. An edit that would make the file larger than the workspace's per-file limit is a hard error, refused before it is built. Otherwise the edited file is subject to the same storage, file-count and read-only checks as `write_file`.
 
 ### move_file
 
@@ -272,7 +272,7 @@ Moves or renames one file. Folders are moved by moving their files.
 | `to`          | string  | Yes      | New path.                                                    |
 | `updateLinks` | boolean | No       | Rewrite links to the file so they follow it. Default `true`. |
 
-Output: text only. Fails if `to` already exists. There is no `baseVersion`: the move applies to whatever the current version is. The file restarts at **version 1** at its new path, and its comment threads move with it. Re-read before writing to the new path.
+Output: text only. Fails if `to` already exists. There is no `baseVersion`: the move applies to whatever the current version is. At its new path the file continues from the highest version that path has had (version 1 for a path never used before), and its comment threads move with it. Re-read before writing to the new path.
 
 With `updateLinks` on, the wikilinks and relative markdown links that reached the file are rewritten to reach its new path, in every note you can edit, and the moved note's own relative links are adjusted for its new folder. Only the link target changes: aliases, headings and every other byte are kept. Each rewritten note gets a new version attributed to your key. The text names the notes that were updated, and any that may still point at the old path: ones that changed during the move and couldn't be updated, and ones too large or unreadable to check for links. A wikilink that still resolves after the move (a note moved between folders, keeping its name) is left alone. A note is also listed as not updated when the new name can't be written in its link: a wikilink can't hold `#`, `|` or brackets. If older notes are still being indexed, the call fails with nothing moved; call it again, since each call indexes more, or pass `updateLinks: false`.
 

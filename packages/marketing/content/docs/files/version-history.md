@@ -71,4 +71,4 @@ The **History** tab draws on the workspace's recent activity, so in a busy works
 
 ## Moved and renamed files
 
-A file that's moved or renamed starts again at version 1, and its **History** tab starts fresh. Its earlier changes stay in the [activity feed](/docs/sharing/activity) under the old path. See [rename, move and organise files](/docs/files/organise-files).
+A file that's moved or renamed starts again at version 1 (or carries on from its new path's last version, if a file was there before), and its **History** tab starts fresh. Its earlier changes stay in the [activity feed](/docs/sharing/activity) under the old path. See [rename, move and organise files](/docs/files/organise-files).

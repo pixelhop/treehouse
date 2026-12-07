@@ -30,9 +30,11 @@
     "prepare": "vp config"
   },
   "devDependencies": {
+    "@tanstack/oracles": "^0.0.1",
     "@vitejs/plugin-vue": "^6.0.10",
     "@vue/test-utils": "^2.5.1",
     "fallow": "3.32.0",
+    "fast-check": "^4.11.0",
     "happy-dom": "^20.14.6",
     "tsx": "^4.23.15",
     "vite-plus": "catalog:"

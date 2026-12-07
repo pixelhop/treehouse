@@ -76,6 +76,25 @@ const AMBIGUITY_MARGIN = 0.05;
 // ---------------------------------------------------------------------------
 
 /**
+ * The index just past the `)` closing a link destination that starts at
+ * `from`, or null when the line ends first. The destination may hold balanced
+ * parentheses (`wiki/Set_(mathematics)`), escaped ones (`a\(b`), or any
+ * inside `<…>`.
+ */
+function destinationEnd(markdown: string, from: number, end: number): number | null {
+  let k = from;
+  const angled = markdown[k] === "<" ? markdown.indexOf(">", k) : -1;
+  if (angled !== -1 && angled < end) k = angled + 1;
+  let depth = 0;
+  for (; k < end; k++) {
+    if (markdown[k] === "\\") k++;
+    else if (markdown[k] === "(") depth++;
+    else if (markdown[k] === ")" && depth-- === 0) return k + 1;
+  }
+  return null;
+}
+
+/**
  * Plain-text projection of markdown. `toSource[i]` is the source offset of
  * projected char i — every projected char IS the identical source char, so
  * matching in projection space maps losslessly back to raw offsets. This is a
@@ -89,12 +108,15 @@ const AMBIGUITY_MARGIN = 0.05;
 export function projectMarkdown(markdown: string): {
   text: string;
   toSource: number[];
-  /** Source spans of the wikilinks projected: an anchor can't end inside one. */
-  wikilinks: [number, number][];
+  /**
+   * Source spans of the links projected (markdown links, images from their
+   * `!`, wikilinks): an anchor's edge can't fall inside one.
+   */
+  links: [number, number][];
 } {
   const chars: string[] = [];
   const toSource: number[] = [];
-  const wikilinks: [number, number][] = [];
+  const links: [number, number][] = [];
   const emit = (i: number) => {
     chars.push(markdown[i]!);
     toSource.push(i);
@@ -105,7 +127,7 @@ export function projectMarkdown(markdown: string): {
   // The label's characters where the source has them (an alias, a target);
   // `Target > Heading` is assembled from both, around the `#`.
   const emitWikilink = (link: WikilinkMatch): void => {
-    wikilinks.push([link.start, link.end]);
+    links.push([link.start, link.end]);
     const inner = markdown.slice(link.innerStart, link.end - 2);
     const label = wikilinkLabel(link.parts);
     const at = inner.lastIndexOf(label);
@@ -134,10 +156,13 @@ export function projectMarkdown(markdown: string): {
       return wiki.end;
     }
     const label = markdown[j] === "!" ? j + 2 : j + 1;
-    const m = /^\[([^\]]*)\]\(([^)]*)\)/.exec(markdown.slice(label - 1, end));
-    if (!m) return null;
-    emitInline(label, label + m[1]!.length);
-    return label - 1 + m[0].length;
+    const labelEnd = markdown.indexOf("]", label);
+    if (labelEnd === -1 || labelEnd + 1 >= end || markdown[labelEnd + 1] !== "(") return null;
+    const linkEnd = destinationEnd(markdown, labelEnd + 2, end);
+    if (linkEnd === null) return null;
+    links.push([j, linkEnd]);
+    emitInline(label, labelEnd);
+    return linkEnd;
   };
 
   const emitInline = (start: number, end: number): void => {
@@ -237,7 +262,7 @@ export function projectMarkdown(markdown: string): {
     pos = hasNewline ? lineEnd + 1 : len;
   }
 
-  return { text: chars.join(""), toSource, wikilinks };
+  return { text: chars.join(""), toSource, links };
 }
 
 // ---------------------------------------------------------------------------
@@ -301,7 +326,7 @@ function normKey(fragment: string): string {
 interface DocIndex {
   markdown: string;
   toSource: number[];
-  wikilinks: [number, number][];
+  links: [number, number][];
   norm: NormDoc;
 }
 
@@ -310,20 +335,22 @@ function indexDocument(markdown: string): DocIndex {
   return {
     markdown,
     toSource: proj.toSource,
-    wikilinks: proj.wikilinks,
+    links: proj.links,
     norm: normalizeProjected(proj.text),
   };
 }
 
 /**
- * `[start, end)` grown to take in any wikilink it cuts through. Selecting up to
- * the end of a link's label stops short of its `]]`, and a slice of half a link
- * is no longer a link: it wouldn't project to what the reader selected.
+ * `[start, end)` grown to take in any link, image or wikilink it cuts through.
+ * Selecting up to the end of a link's label stops short of its `](url)` or
+ * `]]`, and a slice of half a link is no longer a link: stored as a quote, it
+ * wouldn't project to what the reader selected, so it could never be found
+ * again.
  */
-function wholeWikilinks(doc: DocIndex, start: number, end: number): [number, number] {
+function wholeLinks(doc: DocIndex, start: number, end: number): [number, number] {
   let from = start;
   let to = end;
-  for (const [s, e] of doc.wikilinks) {
+  for (const [s, e] of doc.links) {
     if (s < to && from < e) {
       from = Math.min(from, s);
       to = Math.max(to, e);
@@ -332,17 +359,69 @@ function wholeWikilinks(doc: DocIndex, start: number, end: number): [number, num
   return [from, to];
 }
 
+/**
+ * The source stored either side of an anchor's span: up to `chars` of it,
+ * with the far edge grown to take in any link it cuts through. A stored
+ * context is projected on its own when the anchor is resolved, so half a link
+ * there would read as literal brackets and never match the file again.
+ */
+function storedContext(
+  doc: DocIndex,
+  start: number,
+  end: number,
+  chars: number,
+): { contextBefore: string; contextAfter: string } {
+  const [from] = wholeLinks(doc, Math.max(0, start - chars), start);
+  const [, to] = wholeLinks(doc, end, Math.min(doc.markdown.length, end + chars));
+  return {
+    contextBefore: doc.markdown.slice(from, start),
+    contextAfter: doc.markdown.slice(end, to),
+  };
+}
+
+/** The context to store around an anchor at [start, end) in `markdown` (see storedContext). */
+export function anchorContext(
+  markdown: string,
+  kind: "range" | "point",
+  start: number,
+  end: number,
+): { contextBefore: string; contextAfter: string } {
+  const chars = kind === "point" ? POINT_CONTEXT_CHARS : RANGE_CONTEXT_CHARS;
+  return storedContext(indexDocument(markdown), start, end, chars);
+}
+
 /** Map a normalized span [ns, ne) back to raw source offsets [start, end). */
 function normSpanToSource(doc: DocIndex, ns: number, ne: number): [number, number] {
   const start = doc.toSource[doc.norm.first[ns]!]!;
   if (ne <= ns) return [start, start];
-  return wholeWikilinks(doc, start, doc.toSource[doc.norm.last[ne - 1]!]! + 1);
+  return wholeLinks(doc, start, doc.toSource[doc.norm.last[ne - 1]!]! + 1);
 }
 
-/** Source offset of the caret sitting BEFORE normalized index c. */
+/**
+ * Source offset of the caret sitting BEFORE normalized index c, never inside a
+ * link: the point form of `wholeLinks`. A caret before a label's first
+ * character sits just before the link; one further into the label sits where
+ * the first character after the link does (the end of the file if none). The
+ * stored context then holds whole links, and resolving it lands on the same
+ * place again, past hidden markup and beside a second link included.
+ */
 function caretToSource(doc: DocIndex, c: number): number {
-  if (c >= doc.norm.text.length) return doc.markdown.length;
-  return doc.toSource[doc.norm.first[c]!]!;
+  const n = doc.norm.text.length;
+  // Where the character at normalized index i comes from; past the end, the end.
+  const sourceOf = (i: number) => (i < n ? doc.toSource[doc.norm.first[i]!]! : doc.markdown.length);
+  const linkAt = (at: number) => doc.links.find(([s, e]) => s < at && at < e);
+  const at = sourceOf(c);
+  const link = linkAt(at);
+  if (!link) return at;
+  const [s, e] = link;
+  const prev = c > 0 ? sourceOf(c - 1) : -1;
+  if (!(s < prev && prev < e)) return s;
+  // Past the end, sourceOf is the file's length, so the scan always stops.
+  let next = c;
+  while (sourceOf(next) < e) next += 1;
+  // The first character after the link may open a second one: before it, then.
+  const after = sourceOf(next);
+  return linkAt(after)?.[0] ?? after;
 }
 
 /** Normalized index nearest a source offset — the fuzzy stages' location hint. */
@@ -768,8 +847,7 @@ export function resolveNewAnchor(
       start: src,
       end: src,
       quote: "",
-      contextBefore: markdown.slice(Math.max(0, src - POINT_CONTEXT_CHARS), src),
-      contextAfter: markdown.slice(src, src + POINT_CONTEXT_CHARS),
+      ...storedContext(doc, src, src, POINT_CONTEXT_CHARS),
     };
   }
 
@@ -809,7 +887,6 @@ export function resolveNewAnchor(
     start,
     end,
     quote: markdown.slice(start, end),
-    contextBefore: markdown.slice(Math.max(0, start - RANGE_CONTEXT_CHARS), start),
-    contextAfter: markdown.slice(end, end + RANGE_CONTEXT_CHARS),
+    ...storedContext(doc, start, end, RANGE_CONTEXT_CHARS),
   };
 }
