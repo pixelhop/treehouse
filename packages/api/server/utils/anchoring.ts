@@ -1,5 +1,5 @@
 import { makeDiff, match } from "@sanity/diff-match-patch";
-import { type WikilinkMatch, wikilinkAt, wikilinkLabel } from "shared";
+import { type WikilinkMatch, linkDestinationEnd, wikilinkAt, wikilinkLabel } from "shared";
 
 // ---------------------------------------------------------------------------
 // Anchor resolution. Pure functions over strings: no database, no file
@@ -76,25 +76,6 @@ const AMBIGUITY_MARGIN = 0.05;
 // ---------------------------------------------------------------------------
 
 /**
- * The index just past the `)` closing a link destination that starts at
- * `from`, or null when the line ends first. The destination may hold balanced
- * parentheses (`wiki/Set_(mathematics)`), escaped ones (`a\(b`), or any
- * inside `<…>`.
- */
-function destinationEnd(markdown: string, from: number, end: number): number | null {
-  let k = from;
-  const angled = markdown[k] === "<" ? markdown.indexOf(">", k) : -1;
-  if (angled !== -1 && angled < end) k = angled + 1;
-  let depth = 0;
-  for (; k < end; k++) {
-    if (markdown[k] === "\\") k++;
-    else if (markdown[k] === "(") depth++;
-    else if (markdown[k] === ")" && depth-- === 0) return k + 1;
-  }
-  return null;
-}
-
-/**
  * Plain-text projection of markdown. `toSource[i]` is the source offset of
  * projected char i — every projected char IS the identical source char, so
  * matching in projection space maps losslessly back to raw offsets. This is a
@@ -158,7 +139,7 @@ export function projectMarkdown(markdown: string): {
     const label = markdown[j] === "!" ? j + 2 : j + 1;
     const labelEnd = markdown.indexOf("]", label);
     if (labelEnd === -1 || labelEnd + 1 >= end || markdown[labelEnd + 1] !== "(") return null;
-    const linkEnd = destinationEnd(markdown, labelEnd + 2, end);
+    const linkEnd = linkDestinationEnd(markdown, labelEnd + 2, end);
     if (linkEnd === null) return null;
     links.push([j, linkEnd]);
     emitInline(label, labelEnd);

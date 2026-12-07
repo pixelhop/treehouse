@@ -358,7 +358,7 @@ describe.skipIf(!serverUp)("share routes (HTTP)", () => {
     const reviewedHash = first.headers.get("x-treehouse-content-hash");
     expect(reviewedHash).toBeTruthy();
 
-    // Deleted and recreated: version 1 again, different bytes.
+    // Deleted and recreated with different bytes.
     await fetch(`${BASE}/api/workspaces/${ws.id}/files/reused.html`, {
       method: "DELETE",
       headers: { "x-api-key": key, "if-match": '"1"' },
@@ -368,6 +368,11 @@ describe.skipIf(!serverUp)("share routes (HTTP)", () => {
       headers: { ...fh, "if-none-match": "*" },
       body: "<h1>a replacement</h1><script>evil()</script>",
     });
+    // The API now recreates it as v2; rewrite it to the v1 that history written
+    // before versions carried on past a delete holds.
+    const where = { workspaceId: ws.id, path: "reused.html" };
+    await db.fileNode.updateMany({ where, data: { version: 1 } });
+    await db.changeEvent.updateMany({ where: { ...where, version: 2 }, data: { version: 1 } });
     const again = await fetch(`${BASE}/api/workspaces/${ws.id}/files/reused.html`, {
       headers: { "x-api-key": key },
     });
