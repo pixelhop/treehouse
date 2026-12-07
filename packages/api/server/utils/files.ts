@@ -236,9 +236,9 @@ export interface FileService {
         body: Uint8Array;
         contentType: string;
         version: number;
-        /** Identity of THESE bytes. A version number is reused across a
-         * delete-and-recreate; this is not, which is what lets a caller name
-         * exactly what it was shown. */
+        /** Identity of THESE bytes. A version number can repeat in history
+         * written before a recreated path carried on its numbers; this cannot,
+         * which is what lets a caller name exactly what it was shown. */
         contentHash: string;
       }
     | { status: "not_found" }
@@ -368,8 +368,8 @@ export interface FileService {
   >;
   // Read the bytes of a prior version, located via the change feed's content
   // pointer. Addresses by the most recent change event carrying that version
-  // number (so a version reused after delete/resurrect resolves to the current
-  // incarnation). `version_not_found` covers pre-pointer versions (R8).
+  // number (so a version that older history reused after a delete resolves to
+  // the current incarnation). `version_not_found` covers pre-pointer versions (R8).
   readVersion(args: {
     workspaceId: string;
     path: string;
@@ -616,11 +616,17 @@ export function useFileService(): FileService {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey})::bigint)`;
           const twin = await findTwin(tx);
           if (twin) return twin;
-          await tx.fileNode.create({
-            data: { workspaceId, path: copyPath, version: 1, ...blob },
-          });
+          const version = await createFileAt(tx, { workspaceId, path: copyPath, ...blob });
           if (stamp) await copyFileRestriction(tx, workspaceId, stamp, copyPath);
-          await recordChange(tx, workspaceId, copyPath, "conflict", 1, actor, blob.contentHash);
+          await recordChange(
+            tx,
+            workspaceId,
+            copyPath,
+            "conflict",
+            version,
+            actor,
+            blob.contentHash,
+          );
           return copyPath;
         });
         return settled;
@@ -655,9 +661,9 @@ export function useFileService(): FileService {
       // The base row was deleted under us: resurrect the path rather than
       // orphaning the edit as a conflicted copy (edit beats stale delete).
       try {
-        await db.fileNode.create({ data: { workspaceId, path, version: 1, ...blob } });
-        await recordChange(db, workspaceId, path, "write", 1, actor, blob.contentHash);
-        return { ok: true, version: 1 };
+        const version = await createFileAt(db, { workspaceId, path, ...blob });
+        await recordChange(db, workspaceId, path, "write", version, actor, blob.contentHash);
+        return { ok: true, version };
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
         // Lost a race to recreate — fall through to conflict handling below.
@@ -836,7 +842,7 @@ export function useFileService(): FileService {
 
   // Where a prior version's bytes live: the most recent event carrying that
   // version number with a content pointer, which resolves to the current
-  // incarnation when version numbers were reused after a delete.
+  // incarnation where older history reused a version number after a delete.
   async function versionPointer(
     workspaceId: string,
     rawPath: string,
@@ -1132,9 +1138,9 @@ export function useFileService(): FileService {
       if (baseVersion === undefined) {
         // create-only (If-None-Match: *)
         try {
-          await db.fileNode.create({ data: { workspaceId, path, version: 1, ...blob } });
-          await recordChange(db, workspaceId, path, "write", 1, actor, blob.contentHash);
-          return settle({ ok: true, version: 1 });
+          const version = await createFileAt(db, { workspaceId, path, ...blob });
+          await recordChange(db, workspaceId, path, "write", version, actor, blob.contentHash);
+          return settle({ ok: true, version });
         } catch (err) {
           if (!isUniqueViolation(err)) throw err;
           // Path already exists: idempotent if identical, else conflicted copy.
@@ -1187,10 +1193,10 @@ export function useFileService(): FileService {
       // private path gets not_found, never a hint that it exists.
       const head = await headNode(call.workspaceId, call.path, call.actor.access);
       // A deleted file is not found, even with a baseVersion from before the
-      // delete. Unlike a stale write_file, an edit doesn't recreate it: the
-      // recreated file restarts at version 1, so a retry of that edit would
-      // look current and apply twice. The caller still holds its edit and can
-      // recreate the file with write_file if that is what it means.
+      // delete. Unlike a stale write_file, an edit doesn't recreate it: an
+      // edit changes text that no longer exists, so there is nothing to apply
+      // it to. The caller still holds its edit and can recreate the file with
+      // write_file if that is what it means.
       if (!head) return { status: "not_found" };
       // Refuse a read-only actor before any replay check: a recognised "retry"
       // must never report success for an edit this actor could not have made.
@@ -1267,24 +1273,17 @@ export function useFileService(): FileService {
           });
           if (dest) return { status: "dest_exists" as const };
 
-          // Like a path brought back from the trash, a path moved into
-          // carries on from its own last version, so a client still holding
-          // an older file there never mistakes this one for it.
-          const version = await nextVersionAt(tx, workspaceId, to);
-          await tx.fileNode.create({
-            data: {
-              workspaceId,
-              path: to,
-              version,
-              contentHash: src.contentHash,
-              size: src.size,
-              contentType: src.contentType,
-              blobKey: src.blobKey,
-              // A move is a new row at the new path, but it is the same file:
-              // keep when it was first created rather than resetting it on
-              // every rename. updatedAt still moves, since the move is a change.
-              createdAt: src.createdAt,
-            },
+          const version = await createFileAt(tx, {
+            workspaceId,
+            path: to,
+            contentHash: src.contentHash,
+            size: src.size,
+            contentType: src.contentType,
+            blobKey: src.blobKey,
+            // A move is a new row at the new path, but it is the same file:
+            // keep when it was first created rather than resetting it on
+            // every rename. updatedAt still moves, since the move is a change.
+            createdAt: src.createdAt,
           });
           await tx.fileNode.delete({ where: { workspaceId_path: { workspaceId, path: from } } });
           const fromAcl =
@@ -1384,12 +1383,7 @@ export function useFileService(): FileService {
       try {
         const restored = await db.$transaction(async (tx) => {
           if (expect === "absent") {
-            // A path brought back continues its version numbers rather than
-            // starting again at 1. A synced client that still holds, say, v1 of
-            // the deleted file must not mistake different bytes for that same
-            // version and skip pulling them.
-            const version = await nextVersionAt(tx, workspaceId, path);
-            await tx.fileNode.create({ data: { workspaceId, path, version, ...blob } });
+            const version = await createFileAt(tx, { workspaceId, path, ...blob });
             // Checked after the create: from here no one else can create the
             // path until this commits, so a recreate-and-delete that slipped in
             // first is visible now.
@@ -1455,12 +1449,12 @@ export function useFileService(): FileService {
           where: { workspaceId_path: { workspaceId, path } },
         });
         if (!existing) {
-          // The file was deleted under us: resurrect it as a fresh v1.
+          // The file was deleted under us: bring it back at the path's next version.
           try {
-            await db.fileNode.create({ data: { workspaceId, path, version: 1, ...blob } });
-            await recordChange(db, workspaceId, path, "restore", 1, actor, blob.contentHash);
+            const version = await createFileAt(db, { workspaceId, path, ...blob });
+            await recordChange(db, workspaceId, path, "restore", version, actor, blob.contentHash);
             await reindex(path);
-            return { status: "ok", version: 1, restoredFrom: targetVersion };
+            return { status: "ok", version, restoredFrom: targetVersion };
           } catch (err) {
             if (!isUniqueViolation(err)) throw err;
             continue; // lost the resurrect race — re-read and retry
@@ -1525,6 +1519,23 @@ async function carryFileAcl(
 
 /** Rolls back a recovery write whose path changed after it was planned. */
 class ChangedSincePlan extends Error {}
+
+/**
+ * Creates the row for a file newly at `path` (new, recreated after a delete,
+ * moved in, or restored into an empty path) and returns its version: one past
+ * any version the path has had. A number is never reused. A synced client
+ * compares by version alone, so a client still holding an older file at the
+ * path would otherwise take different bytes for the copy it has: its edit
+ * would overwrite them unseen, and it would never pull them.
+ */
+async function createFileAt(
+  tx: Prisma.TransactionClient,
+  data: Omit<Prisma.FileNodeUncheckedCreateInput, "version">,
+): Promise<number> {
+  const version = await nextVersionAt(tx, data.workspaceId, data.path);
+  await tx.fileNode.create({ data: { ...data, version } });
+  return version;
+}
 
 /** The version a file newly at `path` gets: one past any it has had before. */
 async function nextVersionAt(

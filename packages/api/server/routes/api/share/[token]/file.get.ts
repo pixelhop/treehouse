@@ -87,8 +87,8 @@ function pinnedEtag(contentHash: string): string {
 }
 
 /**
- * A live share's validator. The content hash rides along because a version
- * number is reused after a delete and recreate, and an If-Range resume must
+ * A live share's validator. The content hash rides along because older
+ * history reused version numbers after a delete and recreate, and an If-Range resume must
  * never splice one file's bytes onto another's.
  */
 function liveEtag(served: { version: number; contentHash: string }): string {

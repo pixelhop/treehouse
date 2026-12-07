@@ -38,6 +38,12 @@ describe("plainFromMarkdown", () => {
       "Read the brief first",
     );
     expect(plainFromMarkdown("![a chart](chart.png) follows")).toBe("a chart follows");
+    // The same link syntax the server's projection takes whole, so a stored
+    // quote that holds one finds the text the reader sees.
+    expect(plainFromMarkdown("about [sets](https://en.wikipedia.org/wiki/Set_(maths)) here")).toBe(
+      "about sets here",
+    );
+    expect(plainFromMarkdown("[x](u/a\\(b) and ![y](<c(d.png>) end")).toBe("x and y end");
   });
 
   it("keeps intra-word underscores but drops emphasis ones", () => {

@@ -172,6 +172,26 @@ export function wikilinkAt(src: string, i: number): WikilinkMatch | null {
 }
 
 /**
+ * The index just past the `)` closing a markdown link destination that starts
+ * at `from`, or null when `end` comes first. The destination may hold balanced
+ * parentheses (`wiki/Set_(mathematics)`), escaped ones (`a\(b`), or any inside
+ * `<…>`. The server's anchoring projection and the app's highlight projection
+ * both read links with this, so they agree on where a link ends.
+ */
+export function linkDestinationEnd(src: string, from: number, end = src.length): number | null {
+  let k = from;
+  const angled = src[k] === "<" ? src.indexOf(">", k) : -1;
+  if (angled !== -1 && angled < end) k = angled + 1;
+  let depth = 0;
+  for (; k < end; k++) {
+    if (src[k] === "\\") k++;
+    else if (src[k] === "(") depth++;
+    else if (src[k] === ")" && depth-- === 0) return k + 1;
+  }
+  return null;
+}
+
+/**
  * The index keys under which a link to `path` would have been recorded. Each
  * wikilink key comes with the target text that produced it, because a name
  * match is only a candidate: `[[Note]]` reaches this file only if no shallower

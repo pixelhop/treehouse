@@ -88,9 +88,10 @@ export default fileRoute(async (event) => {
   // other file's bytes in the workspace.
   //
   // When the client DOES send one it is treated as a precondition, not a value:
-  // it names the bytes the member was looking at. That matters because a version
-  // number is reused when a path is deleted and recreated, so "version 1 of this
-  // path" can be different content from the version 1 on their screen — and a
+  // it names the bytes the member was looking at. That matters because older
+  // history reused version numbers when a path was deleted and recreated, so
+  // "version 1 of this path" can be different content from the version 1 on
+  // their screen — and a
   // pinned link that also executes would then run bytes nobody reviewed. Derived
   // here, compared, and a mismatch is a 409 rather than a silent substitution.
   let pinnedVersion: number | undefined;

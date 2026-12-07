@@ -14,8 +14,9 @@ import {
 // What happened to one file since the caller last looked at it (R11), plus the
 // bytes the "changes since you last looked" view diffs against (R12).
 //
-// Hash-keyed, never version-keyed (KTD7): version numbers reset on move and are
-// reused after delete/resurrect, so the recap trigger compares content hashes
+// Hash-keyed, never version-keyed (KTD7): a version number names a place in a
+// path's history, not bytes (and older history reused numbers after a delete),
+// so the recap trigger compares content hashes
 // and the track-changes base is located by the stored hash. A stored hash that
 // is not in THIS path's current incarnation — the file was deleted or moved
 // away and something else was created at the same path — degrades to a first

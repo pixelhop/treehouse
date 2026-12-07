@@ -1629,9 +1629,13 @@ function editsFrom(input: EditFileInput): TextEdit[] | string {
 
 function invalidEditText(f: EditFailure, count: number): string {
   const which = count > 1 ? `Edit ${f.index + 1} of ${count}: ` : "";
-  return f.reason === "empty_old_string"
-    ? `${which}oldString is empty. To create a file or replace all of it, use write_file.`
-    : `${which}oldString and newString are identical, so there is nothing to change.`;
+  if (f.reason === "empty_old_string") {
+    return `${which}oldString is empty. To create a file or replace all of it, use write_file.`;
+  }
+  if (f.reason === "invalid_text") {
+    return `${which}oldString or newString holds half of a character (a lone UTF-16 surrogate), which can't be written as UTF-8 text. Send whole characters, such as both halves of an emoji.`;
+  }
+  return `${which}oldString and newString are identical, so there is nothing to change.`;
 }
 
 function editMissText(
