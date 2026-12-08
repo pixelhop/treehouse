@@ -342,9 +342,10 @@ function scrollToPendingRow() {
 }
 
 // Reveal the open file's folders on load / navigation. Watch selectedFolder too
-// so a deep-linked directory (resolved once the tree loads) expands itself.
+// so a deep-linked directory (resolved once the tree loads) expands itself, and
+// the workspace so switching between two roots still drops the last one's reveal.
 watch(
-  [() => ws.selectedPath.value, () => ws.selectedFolder.value],
+  [() => ws.selectedPath.value, () => ws.selectedFolder.value, () => ws.workspaceId.value],
   ([p, folder]) => {
     // Any new selection, the workspace root included, retires the last reveal
     // before its observer can answer for a row that's no longer selected.
