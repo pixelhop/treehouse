@@ -18,7 +18,7 @@
 // thematic-break dashes) can stop a thread from painting; it stays listed in
 // the panel rather than being painted somewhere wrong.
 
-import { wikilinkAt, wikilinkLabel } from "shared";
+import { linkDestinationEnd, wikilinkAt, wikilinkLabel } from "shared";
 
 /** Context captured each side of a selection. Mirrors the server's capture. */
 export const RANGE_CONTEXT_CHARS = 64;
@@ -63,9 +63,11 @@ function linkPlainAt(src: string, j: number): { text: string; end: number } | nu
   // A wikilink reads as its label, exactly as the viewer renders it.
   const wiki = wikilinkAt(src, j);
   if (wiki) return { text: wikilinkLabel(wiki.parts), end: wiki.end };
-  const label = src[j] === "!" ? j + 1 : j;
-  const m = /^\[([^\]]*)\]\(([^)]*)\)/.exec(src.slice(label));
-  return m ? { text: inlinePlain(m[1]!), end: label + m[0].length } : null;
+  const label = src[j] === "!" ? j + 2 : j + 1;
+  const labelEnd = src.indexOf("]", label);
+  if (labelEnd === -1 || src[labelEnd + 1] !== "(") return null;
+  const end = linkDestinationEnd(src, labelEnd + 2);
+  return end === null ? null : { text: inlinePlain(src.slice(label, labelEnd)), end };
 }
 
 function inlinePlain(src: string): string {

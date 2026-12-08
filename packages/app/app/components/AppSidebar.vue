@@ -283,6 +283,30 @@ const treeScroller = ref<HTMLElement | null>(null);
 // cleared, so a later tree refresh never drags the tree back after the user has
 // scrolled away.
 let pendingRow: { path: string; pulse: boolean } | null = null;
+// The one reveal still waiting to hear whether its row is in view. A newer
+// selection replaces it, so an older answer can never scroll the tree back.
+let revealing: IntersectionObserver | null = null;
+function stopRevealing() {
+  revealing?.disconnect();
+  revealing = null;
+}
+onBeforeUnmount(stopRevealing);
+
+/** Make `row` the one to bring into view (null: none), dropping any older one. */
+function revealRow(row: { path: string; pulse: boolean } | null) {
+  stopRevealing();
+  pendingRow = row;
+  scrollToPendingRow();
+}
+
+// Vertical only, from the boxes the observer already measured: a ratio test
+// would also count horizontal clipping and subpixel rounding at fractional zoom
+// as out of view, and re-centre a row that is plainly on screen.
+function outOfViewVertically(e: IntersectionObserverEntry): boolean {
+  const view = e.rootBounds;
+  if (!view) return false;
+  return e.boundingClientRect.top < view.top || e.boundingClientRect.bottom > view.bottom;
+}
 
 function scrollToPendingRow() {
   if (!pendingRow) return;
@@ -295,14 +319,25 @@ function scrollToPendingRow() {
     pendingRow = null;
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const r = row.getBoundingClientRect();
-    const b = box.getBoundingClientRect();
     // A row already in view stays put, so clicking around inside the tree never
     // makes it jump. Off-screen rows go to the middle rather than the nearest
-    // edge, where they would sit half-hidden under the bottom fade.
-    if (r.top < b.top || r.bottom > b.bottom) {
-      row.scrollIntoView({ block: "center", behavior: want.pulse && !reduce ? "smooth" : "auto" });
-    }
+    // edge, where they would sit half-hidden under the bottom fade. Asked of an
+    // IntersectionObserver rather than measured here: reading the row's box
+    // right after a click forced a layout of the whole page on every file open.
+    const behavior: ScrollBehavior = want.pulse && !reduce ? "smooth" : "auto";
+    stopRevealing();
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (revealing !== seen) return;
+        stopRevealing();
+        if (entries.some(outOfViewVertically)) {
+          row.scrollIntoView({ block: "center", behavior });
+        }
+      },
+      { root: box, threshold: 1 },
+    );
+    revealing = seen;
+    seen.observe(row);
     if (want.pulse) {
       // Restart the animation if the row is already pulsing.
       row.classList.remove("th-locate");
@@ -316,14 +351,15 @@ function scrollToPendingRow() {
 }
 
 // Reveal the open file's folders on load / navigation. Watch selectedFolder too
-// so a deep-linked directory (resolved once the tree loads) expands itself.
+// so a deep-linked directory (resolved once the tree loads) expands itself, and
+// the workspace so switching between two roots still drops the last one's reveal.
 watch(
-  [() => ws.selectedPath.value, () => ws.selectedFolder.value],
+  [() => ws.selectedPath.value, () => ws.selectedFolder.value, () => ws.workspaceId.value],
   ([p, folder]) => {
-    if (!p) return;
-    treeUi.reveal(p, !!folder);
-    pendingRow = { path: p, pulse: false };
-    scrollToPendingRow();
+    // Any new selection, the workspace root included, retires the last reveal
+    // before its observer can answer for a row that's no longer selected.
+    revealRow(p ? { path: p, pulse: false } : null);
+    if (p) treeUi.reveal(p, !!folder);
   },
   { immediate: true },
 );
@@ -335,8 +371,7 @@ watch(
   (req) => {
     if (!req) return;
     treeUi.locateRequest.value = null;
-    pendingRow = { path: req.path, pulse: true };
-    scrollToPendingRow();
+    revealRow({ path: req.path, pulse: true });
   },
   { immediate: true },
 );

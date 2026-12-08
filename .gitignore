@@ -37,3 +37,6 @@ storage
 # Fallow reports and caches
 .fallow/
 .fallow-reports/
+
+# Temporary per-run state of the oracle gap check (removed when a run ends).
+.oracle-gaps-*/

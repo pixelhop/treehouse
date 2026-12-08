@@ -5,6 +5,7 @@
 // (reads via the token-scoped share API, links to `/s/<token>?p=<path>`).
 // Everything else about rendering is identical, so the viewers take a FileSource
 // rather than a workspace id and the two surfaces differ only in what they pass.
+import { createWikilinkResolver, type WikilinkResolver } from "shared";
 import { appRouteFor } from "./markdownRefs";
 
 export interface FileSource {
@@ -35,13 +36,30 @@ export interface FileSource {
    */
   reachesSiblings: boolean;
   /**
-   * The paths a `[[wikilink]]` may resolve to: every file the reader can see in
-   * the workspace, or a folder share's own files. Absent for a single-file
-   * share, where wikilinks render unresolved. Never a wider list than the
+   * Resolves a `[[wikilink]]` among every file the reader can see in the
+   * workspace, or a folder share's own files. Absent for a single-file share,
+   * where wikilinks render unresolved. Never built from a wider list than the
    * reader may see — resolution picks among these by name, so a hidden file in
    * the list would change where a visible link goes.
    */
-  paths?: () => readonly string[];
+  wikilinks?: () => WikilinkResolver;
+}
+
+const resolvers = new WeakMap<readonly { path: string }[], WikilinkResolver>();
+
+/**
+ * The wikilink resolver for a file list, built once per list. It indexes every
+ * path, which for a large workspace costs tens of milliseconds — too much to
+ * pay each time a document opens. Keyed by the list itself, so a refreshed
+ * listing gets a fresh resolver and the old one is collected with it.
+ */
+export function wikilinkResolverFor(entries: readonly { path: string }[]): WikilinkResolver {
+  let resolver = resolvers.get(entries);
+  if (!resolver) {
+    resolver = createWikilinkResolver(entries.map((e) => e.path));
+    resolvers.set(entries, resolver);
+  }
+  return resolver;
 }
 
 /** A FileSource backed by the authenticated workspace API. */
@@ -51,7 +69,7 @@ export function workspaceFileSource(
     fileUrl: (wsId: string, path: string, opts?: { download?: boolean }) => string;
   },
   workspaceId: string,
-  paths?: () => readonly string[],
+  wikilinks?: () => WikilinkResolver,
 ): FileSource {
   return {
     key: workspaceId,
@@ -60,6 +78,6 @@ export function workspaceFileSource(
     downloadUrl: (path) => api.fileUrl(workspaceId, path, { download: true }),
     pageUrl: (path) => appRouteFor(workspaceId, path),
     reachesSiblings: true,
-    paths,
+    wikilinks,
   };
 }

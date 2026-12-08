@@ -16,7 +16,7 @@ import type { Crumb } from "~/components/PathBreadcrumb.vue";
 import { cardFields, cardLabel, declaredColumns, distinctStatuses } from "~/utils/board";
 import { isMarkdownPath } from "shared";
 import { basename } from "~/utils/format";
-import { workspaceFileSource } from "~/utils/fileSource";
+import { wikilinkResolverFor, workspaceFileSource } from "~/utils/fileSource";
 import { containsExecutableScript, contentIdentity } from "~/utils/htmlScripts";
 import { needsSetup } from "~/utils/setupPrompt";
 import {
@@ -37,10 +37,10 @@ const api = useTreehouseApi();
 // `paths` is what a [[wikilink]] may resolve to: the files this member can see
 // (the listing is already filtered for them server-side).
 const fileSource = computed(() =>
-  workspaceFileSource(api, ws.workspaceId.value ?? "", () => ws.entries.value.map((e) => e.path)),
+  workspaceFileSource(api, ws.workspaceId.value ?? "", () => wikilinkResolverFor(ws.entries.value)),
 );
-// Shared/persisted so collapsing the details panel survives file navigation
-// (this component remounts per route) and page reloads.
+// Shared/persisted so collapsing the details panel survives page reloads and
+// moving between the workspace's pages (files, activity, trash).
 const {
   open: rightOpen,
   toggle: toggleRight,
@@ -101,6 +101,19 @@ const boardWriter = useBoardActions();
 
 const viewMode = ref<"rendered" | "source">("rendered");
 const editing = ref(false);
+// The file the editor has open. It outlives the file's row in the listing: when
+// the file is deleted or renamed elsewhere mid-edit, the listing refresh drops
+// the row, and unmounting the editor then would throw away unsaved work. The
+// editor's own change-feed poll flags the change instead.
+const editorEntry = shallowRef<typeof ws.selectedEntry.value>(null);
+watch(
+  () => [editing.value, ws.selectedEntry.value] as const,
+  ([on, entry]) => {
+    if (!on) editorEntry.value = null;
+    else if (entry) editorEntry.value = entry;
+  },
+  { immediate: true },
+);
 // A choice made about the page on screen right now, overriding the standing
 // answer for these bytes: `true` from the top bar on a file with no grant,
 // `false` to stop a page that a grant would otherwise run. Null means "no
@@ -135,9 +148,14 @@ const canWriteHere = computed(() =>
   ws.selectedPath.value ? ws.canWritePath(ws.selectedPath.value) : !ws.viewOnly.value,
 );
 
+// This view stays mounted while you move between files (the page is keyed by
+// workspace, not by path), so everything that describes the file on screen is
+// reset here. The viewer and details panel below are keyed by path and start
+// fresh on their own.
 watch(
   () => ws.selectedPath.value,
-  () => {
+  (path) => {
+    commentUi.resetForPath(path);
     viewMode.value = "rendered";
     editing.value = false;
     runScriptsOverride.value = null;
@@ -186,10 +204,19 @@ watchEffect(() => {
   openFilePath = data.path;
 });
 
+// The listing refreshes in the background, ahead of what is on screen, so it
+// only seeds a file's first visit. After that the viewer and the editor report
+// the version they actually show (onShown, onEditorVersion).
 watchEffect(() => {
   const entry = ws.selectedEntry.value;
-  if (entry) seenVersion.set(entry.path, entry.version);
+  if (entry && !seenVersion.has(entry.path)) seenVersion.set(entry.path, entry.version);
 });
+function onShown(entry: { path: string; version: number }) {
+  if (entry.path === ws.selectedPath.value) seenVersion.set(entry.path, entry.version);
+}
+function onEditorVersion(version: number) {
+  if (editorEntry.value) seenVersion.set(editorEntry.value.path, version);
+}
 
 /** Record that this file has been seen at the version that was on screen. */
 async function markFileSeen(path: string) {
@@ -832,13 +859,16 @@ async function copyPath() {
          table, a long URL) used to slide the WHOLE document sideways, carrying
          headings and paragraphs off-screen with it. Wide children now scroll on
          their own axis (see .prose in tailwind.css). -->
-    <section class="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+    <!-- Keyed by path: each file opens at the top of a fresh viewer, as it did
+         when the whole page remounted per file. -->
+    <section :key="ws.selectedPath.value" class="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
       <!-- Edit mode: the editor owns the whole pane. -->
       <LazyFileEditor
-        v-if="editing && ws.selectedEntry.value && ws.workspace.value"
+        v-if="editing && editorEntry && ws.workspace.value"
         class="h-full"
         :workspace-id="ws.workspace.value.id"
-        :entry="ws.selectedEntry.value"
+        :entry="editorEntry"
+        @version="onEditorVersion"
         @close="editing = false"
       />
       <!-- Full-bleed kinds fill the whole canvas. `relative` so the scripts
@@ -852,6 +882,7 @@ async function copyPath() {
           :mode="viewMode"
           :kind="canvasKind"
           :html-scripts="runScripts"
+          @shown="onShown"
         />
         <HtmlScriptsNotice
           v-if="showScriptsNotice"
@@ -996,6 +1027,7 @@ async function copyPath() {
             :entry="ws.selectedEntry.value"
             :mode="viewMode"
             :kind="kind"
+            @shown="onShown"
           />
         </template>
       </div>

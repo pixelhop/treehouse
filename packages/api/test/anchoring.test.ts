@@ -206,10 +206,11 @@ describe("resolveNewAnchor rendered-text bridge", () => {
     expect(DOC.slice(m.start!, m.end!)).toBe("See **the deadline");
   });
 
-  it("10b. link label text matches inside [label](url)", () => {
+  it("10b. link label text matches inside [label](url), and the span takes the whole link", () => {
     const m = resolveNewAnchor({ quote: "in the handbook", kind: "range" }, DOC);
     expect(m.status).toBe("matched");
-    expect(DOC.slice(m.start!, m.end!)).toBe("in the [handbook");
+    // Half a link stored as the quote would never project back to "handbook".
+    expect(DOC.slice(m.start!, m.end!)).toBe("in the [handbook](https://example.com/handbook)");
   });
 
   it("10c. heading text matches without the marker", () => {

@@ -138,7 +138,8 @@ describe.skipIf(!serverUp)("streaming file routes (HTTP)", () => {
     await first.arrayBuffer();
     expect(etag).toMatch(/^"1-/);
 
-    // ...then the path is deleted and recreated with different bytes, which is
+    // ...then the path is deleted and recreated with different bytes, which
+    // history written before versions carried on past a delete holds as
     // version 1 again.
     const other = new Uint8Array(randomBytes(64 * 1024));
     const path = `${BASE}/api/workspaces/${ctx.ws.id}/files/media/reused.bin`;
@@ -162,6 +163,10 @@ describe.skipIf(!serverUp)("streaming file routes (HTTP)", () => {
     });
     expect(del.status).toBe(204);
     expect((await put(other)).status).toBe(201);
+    // The API now recreates it as v2; rewrite it to the v1 older history holds.
+    const where = { workspaceId: ctx.ws.id, path: "media/reused.bin" };
+    await db.fileNode.updateMany({ where, data: { version: 1 } });
+    await db.changeEvent.updateMany({ where: { ...where, version: 2 }, data: { version: 1 } });
 
     // Resuming with the old validator must get the whole NEW file, not a range of it.
     const resumed = await fetch(path, {

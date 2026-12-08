@@ -21,6 +21,7 @@ export interface TextEdit {
 /** Why an edit could not be applied. `index` is the 0-based edit that failed. */
 export type EditFailure =
   | { reason: "empty_old_string"; index: number }
+  | { reason: "invalid_text"; index: number }
   | { reason: "no_change"; index: number }
   | { reason: "not_found"; index: number }
   | { reason: "ambiguous"; index: number; matches: number }
@@ -79,13 +80,23 @@ function replaceInto(src: Buffer, from: Buffer, to: Buffer, count: number, size:
 
 /**
  * The first edit that is malformed whatever the file holds: an empty oldString
- * (which would match everywhere) or a replacement identical to its target.
+ * (which would match everywhere), a string holding a lone surrogate, or a
+ * replacement identical to its target.
+ *
+ * A lone surrogate is half of a character, so it is not text: encoding it to
+ * UTF-8 yields the bytes of U+FFFD, which would match and replace every "�"
+ * the file really holds, and would let two different halves pass the "no
+ * change" check while writing identical bytes. Refusing it first also makes
+ * the string comparison below a comparison of the bytes the edit would write.
  */
 export function findInvalidEdit(
   edits: readonly TextEdit[],
-): Extract<EditFailure, { reason: "empty_old_string" | "no_change" }> | undefined {
+): Extract<EditFailure, { reason: "empty_old_string" | "invalid_text" | "no_change" }> | undefined {
   for (const [index, edit] of edits.entries()) {
     if (edit.oldString === "") return { reason: "empty_old_string", index };
+    if (!edit.oldString.isWellFormed() || !edit.newString.isWellFormed()) {
+      return { reason: "invalid_text", index };
+    }
     if (edit.oldString === edit.newString) return { reason: "no_change", index };
   }
   return undefined;

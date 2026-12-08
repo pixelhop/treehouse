@@ -15,7 +15,8 @@ const props = defineProps<{
   label?: string | null;
 }>();
 const restoreTo = useRestoreTo();
-const viewOnly = useWorkspaceData().viewOnly;
+// Rendered once per activity row, so not useWorkspaceData() (see the composable).
+const viewOnly = useWorkspaceViewOnly();
 const at = computed(() =>
   props.events.some((e) => opDisplay(e.op).group === "file") ? justBefore(props.events) : null,
 );

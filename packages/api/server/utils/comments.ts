@@ -1,7 +1,13 @@
 import { Prisma, usePrismaClient } from "db";
 import { baseContentType, type CommentOp } from "shared";
 import { type AclRow, aclCovers, canRead, grantLevel, listWorkspaceAcls, type Viewer } from "./acl";
-import { type AnchorRecord, type CreateMatch, resolveAnchor, resolveNewAnchor } from "./anchoring";
+import {
+  type AnchorRecord,
+  anchorContext,
+  type CreateMatch,
+  resolveAnchor,
+  resolveNewAnchor,
+} from "./anchoring";
 import { type Actor, useFileService } from "./files";
 import { normalizePath } from "./paths";
 import { limitsForWorkspace } from "./quota";
@@ -37,10 +43,6 @@ import { NODE_PATH_MAX } from "./workspace";
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_QUOTE_BYTES = 4 * 1024;
 const MAX_CONTEXT_BYTES = 512;
-// Context captured around a forward-re-anchored span, mirroring the resolver's
-// own capture sizes (anchoring.ts RANGE_CONTEXT_CHARS / POINT_CONTEXT_CHARS).
-const RANGE_CONTEXT_CHARS = 64;
-const POINT_CONTEXT_CHARS = 96;
 // Replies returned per thread in a list response (bounds unbounded growth).
 const DEFAULT_ENTRIES_LIMIT = 20;
 const MAX_ENTRIES_LIMIT = 100;
@@ -192,11 +194,10 @@ function anchorFieldsFromSpan(
   start: number,
   end: number,
 ): AnchorFields {
-  const ctx = kind === "point" ? POINT_CONTEXT_CHARS : RANGE_CONTEXT_CHARS;
   return {
     quote: kind === "point" ? "" : text.slice(start, end),
-    contextBefore: text.slice(Math.max(0, start - ctx), start),
-    contextAfter: text.slice(end, end + ctx),
+    // The resolver's own capture: the same sizes, never half a link.
+    ...anchorContext(text, kind, start, end),
     sourceStart: start,
     sourceEnd: kind === "point" ? start : end,
   };

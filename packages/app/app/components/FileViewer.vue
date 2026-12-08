@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/vue-query";
 import type { FileSource } from "~/utils/fileSource";
 import type { HtmlRefContext } from "~/utils/htmlRefs";
 import type { RefRewriteContext } from "~/utils/markdownRefs";
-import { createWikilinkResolver, dirOf } from "shared";
+import { dirOf } from "shared";
 import { viewerKind, type ViewerKind } from "~/utils/treehouse";
 import { fillsCanvas, VIEWERS } from "~/utils/viewers";
 import type { FileEntry } from "~/composables/useTreehouseApi";
@@ -34,7 +34,7 @@ const props = withDefaults(
 // Media is loaded by the browser from a URL, not through `readText`, so its
 // failures never reach the query above. Surfacing them lets a caller react —
 // the public share viewer re-checks whether its unlock cookie has expired.
-const emit = defineEmits<{ mediaError: [] }>();
+const emit = defineEmits<{ mediaError: []; shown: [entry: FileEntry] }>();
 
 // Resolved by the parent (WorkspaceView) for the top-bar toggle; fall back to
 // computing it here so the component works standalone.
@@ -73,11 +73,7 @@ const contentQuery = useQuery({
 // as authored and links are defused, rather than both pointing at the one file
 // the source does serve.
 const docDir = computed(() => (props.entry ? dirOf(props.entry.path) : ""));
-// Built once per file list rather than per render: it indexes every path.
-const resolveWikilink = computed(() => {
-  const paths = props.fileSource.paths?.();
-  return paths ? createWikilinkResolver(paths) : null;
-});
+const resolveWikilink = computed(() => props.fileSource.wikilinks?.() ?? null);
 const markdownRefs = computed<RefRewriteContext | null>(() =>
   props.entry
     ? {
@@ -97,6 +93,29 @@ const htmlRefs = computed<HtmlRefContext | null>(() =>
 );
 
 const content = computed(() => contentQuery.data.value ?? "");
+// The entry as it was when the text on screen was read. While a newer version
+// loads, the old text stays up as a placeholder, and anything that states a
+// version about what is displayed (a comment's anchor) must state the old one
+// until the new text lands, or it pins the quote against bytes it never saw.
+// The placeholder is only ever the same file's (see placeholderData above), so
+// the held entry is always this file's previous version.
+const shownEntry = shallowRef<FileEntry | null>(null);
+watchEffect(() => {
+  if (!contentQuery.isPlaceholderData.value) shownEntry.value = props.entry;
+});
+const renderedEntry = computed(() =>
+  contentQuery.isPlaceholderData.value ? shownEntry.value : props.entry,
+);
+// Which version the reader actually has in front of them, once its text (if it
+// needs any) has arrived: what the catch-up watermark records on leaving.
+const bodyReady = computed(() => !needsBody.value || contentQuery.data.value !== undefined);
+watch(
+  [shownEntry, bodyReady],
+  ([entry, ready]) => {
+    if (entry && ready) emit("shown", entry);
+  },
+  { immediate: true },
+);
 const loading = computed(() => contentQuery.isPending.value && needsBody.value);
 // A full-bleed page has no reading column around it, so the placeholder brings
 // its own — the same one the column gives every other document.
@@ -104,9 +123,9 @@ const loadingInset = computed(() => fillsCanvas(kind.value, props.mode));
 const error = computed(() => (contentQuery.error.value as Error | null)?.message ?? null);
 
 const view = computed(() =>
-  props.entry
+  renderedEntry.value
     ? viewer.value.render({
-        entry: props.entry,
+        entry: renderedEntry.value,
         fileSource: props.fileSource,
         content: content.value,
         mode: props.mode,

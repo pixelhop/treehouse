@@ -76,9 +76,10 @@ Each decision names the bytes it was about, with a deliberate asymmetry:
 A version is not an identity for bytes, in two ways that both let different
 content run under an older grant:
 
-1. **Every newly created node starts at version 1** (`files.ts` — create, restore
-   and the resurrection path all do). So a path that is deleted and recreated, or
-   that another file is moved onto, presents different content under exactly the
+1. **History can reuse a version number.** Since Dec 2026 a file newly at a path
+   carries on from that path's last version (`createFileAt` in `files.ts`), but
+   history written before then restarted a deleted-and-recreated path at
+   version 1. Such a path presents different content under exactly the
    path-and-version a grant was written for.
 2. **The viewer reads the mutable head.** `readFile` fetches whatever is current
    and discards `X-Treehouse-Version`, while the query key carries the version

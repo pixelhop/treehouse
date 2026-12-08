@@ -51,7 +51,9 @@ export function useChangeFeedPoll(
     const id = workspaceId.value;
     if (!id) return;
     try {
-      head = (await since(id, head)).head;
+      // Only the head is wanted here. Without a limit, seeding from 0 pulled
+      // the workspace's first 500 events (hundreds of KB) on every file open.
+      head = (await since(id, head, 0)).head;
     } catch {
       // leave head as-is; first tick will still advance it
     }

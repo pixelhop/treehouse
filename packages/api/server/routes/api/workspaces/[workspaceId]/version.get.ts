@@ -54,8 +54,9 @@ export default fileRoute(async (event) => {
     if (handed) return;
   }
 
-  // The ETag carries the content hash: a version number is reused after a
-  // delete and recreate, so on its own it can't vouch for an If-Range resume.
+  // The ETag carries the content hash: older history reused version numbers
+  // after a delete and recreate, so on its own one can't vouch for an If-Range
+  // resume.
   const res = await svc.openVersion({
     workspaceId: ws.id,
     path,

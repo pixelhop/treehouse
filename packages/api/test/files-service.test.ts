@@ -584,12 +584,12 @@ describe("file service", () => {
     expect(Array.from(read.body)).toEqual(Array.from(png));
   });
 
-  it("readVersion/restore of a reused version resolves the current incarnation (U3/KTD1)", async () => {
+  it("a path deleted and recreated keeps counting, so each version names one set of bytes (U3/KTD1)", async () => {
     const ws = await freshWorkspace();
     await svc.write({
       workspaceId: ws.id,
       path: "z.md",
-      body: enc("old-v1"),
+      body: enc("old"),
       actor: { principal: "human", access: NO_GRANTS },
       nowIso: NOW,
     });
@@ -599,31 +599,35 @@ describe("file service", () => {
       baseVersion: 1,
       actor: { principal: "human", access: NO_GRANTS },
     });
-    await svc.write({
+    const recreated = await svc.write({
       workspaceId: ws.id,
       path: "z.md",
-      body: enc("new-v1"),
+      body: enc("new"),
       actor: { principal: "human", access: NO_GRANTS },
       nowIso: NOW,
     });
+    // A synced client still holding v1 of the deleted file must not mistake the
+    // new bytes for it, so the recreated file is v2, not a second v1.
+    expect(recreated).toMatchObject({ ok: true, version: 2 });
     const rv = await svc.readVersion({
       viewer: "trusted",
       workspaceId: ws.id,
       path: "z.md",
-      version: 1,
+      version: 2,
     });
     expect(rv.status).toBe("ok");
-    if (rv.status === "ok") expect(dec(rv.body)).toBe("new-v1");
+    if (rv.status === "ok") expect(dec(rv.body)).toBe("new");
     const res = await svc.restore({
       workspaceId: ws.id,
       path: "z.md",
-      targetVersion: 1,
+      targetVersion: 2,
       actor: { principal: "human", access: NO_GRANTS },
       nowIso: NOW,
     });
-    expect(res).toMatchObject({ status: "ok", version: 2 });
+    // A restore lands as a new version on top of the history.
+    expect(res).toMatchObject({ status: "ok", version: 3 });
     expect(dec(((await svc.read(ws.id, "z.md", "trusted")) as { body: Uint8Array }).body)).toBe(
-      "new-v1",
+      "new",
     );
   });
 

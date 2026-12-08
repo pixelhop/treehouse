@@ -99,8 +99,8 @@ export default fileRoute(async (event) => {
   // every pull fails and the folder never syncs. Clients prefer this header and
   // keep the ETag fallback for older servers.
   setResponseHeader(event, "X-Treehouse-Version", String(res.version));
-  // The identity of the bytes in THIS response. A version number is reused when
-  // a path is deleted and recreated, so a client that must name what it was
+  // The identity of the bytes in THIS response. Older history reused version
+  // numbers when a path was deleted and recreated, so a client that must name what it was
   // actually shown — before pinning a public link to it, say — cannot do that
   // with a version alone.
   setResponseHeader(event, "X-Treehouse-Content-Hash", res.contentHash);

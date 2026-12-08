@@ -37,12 +37,12 @@ const props = defineProps<{
 // Starting a comment is a write. In a read-only workspace the affordances are
 // withdrawn rather than left lit to fail on click — the same rule AppSidebar
 // applies to the file controls. Reading and existing highlights are untouched.
-const wsData = useWorkspaceData();
-const billingReadOnly = computed(() => wsData.usage.value?.billing.readOnly === true);
+const workspaceId = computed<string | undefined>(() => props.workspaceId);
+const usage = useWorkspaceUsage(workspaceId);
+const billingReadOnly = computed(() => usage.data.value?.billing.readOnly === true);
 
 const ui = useCommentUi();
 const qc = useQueryClient();
-const workspaceId = computed<string | undefined>(() => props.workspaceId);
 const path = computed<string | undefined>(() => props.path);
 const comments = useComments(workspaceId, path);
 
@@ -76,9 +76,14 @@ useChangeFeedPoll(
 // Keyed on the path as well as the version: this component is reused across
 // file navigation, so a changed v1 file followed by a different v1 file left
 // the first file's warning standing over the second one's text.
+// A new version of the same file also moves where its threads sit (or makes
+// them outdated), so re-read them against the text now showing.
 watch(
   () => [props.path, props.version] as const,
-  () => (fileChanged.value = false),
+  ([path], [prevPath]) => {
+    fileChanged.value = false;
+    if (path === prevPath) void comments.refresh();
+  },
 );
 
 async function reloadFile() {

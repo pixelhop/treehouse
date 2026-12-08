@@ -165,6 +165,9 @@ async function submitDraft() {
   d.submitting = true;
   d.error = null;
   const res = await comments.create(d);
+  // The view stays mounted across files, so by now the reader may have moved on
+  // and started another draft. This result belongs to the one we sent.
+  if (ui.draft.value !== d) return;
   if (res.status === "created") {
     ui.clearDraft();
     ui.focusThread(res.thread.id);
