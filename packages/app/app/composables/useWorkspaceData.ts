@@ -160,14 +160,15 @@ export function useWorkspaceData() {
     // read-only server state, so wrapping every entry in its own Proxy only to
     // have buildTree iterate them is pure overhead.
     //
-    // Not revalidated on mount or focus: this is the whole workspace in one
-    // response, megabytes for a large one, and every component that mounted
+    // Not revalidated on every mount or focus: this is the whole workspace in
+    // one response, megabytes for a large one, and every component that mounted
     // refetched it. Other people's and agents' writes arrive through the change
     // feed instead, which invalidates this the moment a file changes (see
     // useWorkspaceFreshness). Your own writes invalidate it directly (refresh()).
+    // Focus still revalidates once the staleTime has passed, which catches what
+    // leaves no feed event (an icon or order set elsewhere).
     shallow: true,
     staleTime: WORKSPACE_LIST_STALE_MS,
-    refetchOnWindowFocus: false,
   });
   const entries = computed(() => entriesQuery.data.value?.entries ?? []);
   const icons = computed(() => entriesQuery.data.value?.icons ?? {});

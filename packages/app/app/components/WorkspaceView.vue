@@ -101,6 +101,19 @@ const boardWriter = useBoardActions();
 
 const viewMode = ref<"rendered" | "source">("rendered");
 const editing = ref(false);
+// The file the editor has open. It outlives the file's row in the listing: when
+// the file is deleted or renamed elsewhere mid-edit, the listing refresh drops
+// the row, and unmounting the editor then would throw away unsaved work. The
+// editor's own change-feed poll flags the change instead.
+const editorEntry = shallowRef<typeof ws.selectedEntry.value>(null);
+watch(
+  () => [editing.value, ws.selectedEntry.value] as const,
+  ([on, entry]) => {
+    if (!on) editorEntry.value = null;
+    else if (entry) editorEntry.value = entry;
+  },
+  { immediate: true },
+);
 // A choice made about the page on screen right now, overriding the standing
 // answer for these bytes: `true` from the top bar on a file with no grant,
 // `false` to stop a page that a grant would otherwise run. Null means "no
@@ -842,10 +855,10 @@ async function copyPath() {
     <section :key="ws.selectedPath.value" class="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
       <!-- Edit mode: the editor owns the whole pane. -->
       <LazyFileEditor
-        v-if="editing && ws.selectedEntry.value && ws.workspace.value"
+        v-if="editing && editorEntry && ws.workspace.value"
         class="h-full"
         :workspace-id="ws.workspace.value.id"
-        :entry="ws.selectedEntry.value"
+        :entry="editorEntry"
         @close="editing = false"
       />
       <!-- Full-bleed kinds fill the whole canvas. `relative` so the scripts

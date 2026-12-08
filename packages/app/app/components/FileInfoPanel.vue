@@ -48,13 +48,11 @@ const changesQuery = useQuery({
   queryKey: computed(() => ["changes", props.workspaceId]),
   queryFn: () => api.changes(props.workspaceId).then((r) => r.changes),
   staleTime: WORKSPACE_LIST_STALE_MS,
-  refetchOnWindowFocus: false,
 });
 const entriesQuery = useQuery({
   queryKey: computed(() => ["entries", props.workspaceId]),
   queryFn: () => api.list(props.workspaceId),
   staleTime: WORKSPACE_LIST_STALE_MS,
-  refetchOnWindowFocus: false,
 });
 
 // "Linked from": notes whose [[wikilinks]] or relative links reach this file,

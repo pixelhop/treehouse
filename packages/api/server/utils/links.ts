@@ -174,12 +174,6 @@ export async function readerContext(workspaceId: string, access: AccessSubject) 
   return { complete, view };
 }
 
-/** Forget every reused view and index state. Tests only. */
-export function resetReaderCache(): void {
-  views.clear();
-  indexComplete.clear();
-}
-
 /** Notes (readable to the view) whose links reach `path`. */
 async function backlinkSources(
   workspaceId: string,

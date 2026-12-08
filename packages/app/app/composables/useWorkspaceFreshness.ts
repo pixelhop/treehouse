@@ -22,9 +22,10 @@ import { ACTIVE_WS_KEY } from "~/utils/workspaceState";
 
 /**
  * How long the listing and the recent-changes window are trusted without a feed
- * event to say otherwise. A backstop for changes that leave no event (an icon or
- * a custom order set by someone else), and what lets a cache restored from
- * IndexedDB after a long absence refetch on load.
+ * event to say otherwise. Past it, focus or a fresh mount revalidates them: the
+ * backstop for changes that leave no event (an icon or a custom order set by
+ * someone else), and what lets a cache restored from IndexedDB after a long
+ * absence refetch on load.
  */
 export const WORKSPACE_LIST_STALE_MS = 5 * 60 * 1000;
 
@@ -39,16 +40,24 @@ export function useWorkspaceFreshness() {
   const lastSeen = new Map<string, number>();
 
   watch(
-    [workspaceId, feed.head],
-    ([id, head]) => {
-      if (!id || !head) return;
+    [workspaceId, feed.head, feed.loading],
+    ([id, head, loading]) => {
+      // Wait for a real answer: an unloaded feed reads as head 0, and an empty
+      // workspace's real head is 0 too.
+      if (!id || loading) return;
       const prev = lastSeen.get(id);
       lastSeen.set(id, Math.max(prev ?? 0, head));
       // First sighting this session: nothing to compare against. The listing's
       // own staleTime decides whether what's cached is recent enough.
       if (prev === undefined || head <= prev) return;
-      const fileChanged = feed.events.value.some((e) => e.seq > prev && !isCommentOp(e.op));
-      if (!fileChanged) return;
+      // Skipping the refetch needs proof that everything since `prev` was a
+      // comment. The feed is only the newest 200 events, so that proof holds
+      // only when the window reaches back past `prev`; after a burst it doesn't,
+      // and the safe answer is to refetch.
+      const events = feed.events.value;
+      const reachesBack = events.some((e) => e.seq <= prev);
+      const fileChanged = events.some((e) => e.seq > prev && !isCommentOp(e.op));
+      if (reachesBack && !fileChanged) return;
       void qc.invalidateQueries({ queryKey: ["entries", id] });
       void qc.invalidateQueries({ queryKey: ["changes", id] });
     },
