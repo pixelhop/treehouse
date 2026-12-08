@@ -299,6 +299,15 @@ function revealRow(row: { path: string; pulse: boolean } | null) {
   scrollToPendingRow();
 }
 
+// Vertical only, from the boxes the observer already measured: a ratio test
+// would also count horizontal clipping and subpixel rounding at fractional zoom
+// as out of view, and re-centre a row that is plainly on screen.
+function outOfViewVertically(e: IntersectionObserverEntry): boolean {
+  const view = e.rootBounds;
+  if (!view) return false;
+  return e.boundingClientRect.top < view.top || e.boundingClientRect.bottom > view.bottom;
+}
+
 function scrollToPendingRow() {
   if (!pendingRow) return;
   void nextTick(() => {
@@ -321,7 +330,7 @@ function scrollToPendingRow() {
       (entries) => {
         if (revealing !== seen) return;
         stopRevealing();
-        if (entries.some((e) => e.intersectionRatio < 1)) {
+        if (entries.some(outOfViewVertically)) {
           row.scrollIntoView({ block: "center", behavior });
         }
       },

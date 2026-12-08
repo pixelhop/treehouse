@@ -40,11 +40,23 @@ export function useWorkspaceFreshness() {
   const lastSeen = new Map<string, number>();
   const startedAt = Date.now();
 
-  // `cancelRefetch: false` keeps a fetch already in flight rather than
-  // restarting it: right for a reconcile, where any fresh read will do.
-  function refetchLists(id: string, cancelRefetch = true) {
-    void qc.invalidateQueries({ queryKey: ["entries", id] }, { cancelRefetch });
-    void qc.invalidateQueries({ queryKey: ["changes", id] }, { cancelRefetch });
+  // A fetch already in flight is never cancelled: restarting a multi-MB listing
+  // on every poll that carries a change means, on a slow link with an agent
+  // writing steadily, it never lands. When the change is known to be newer than
+  // anything in flight (`owed`), the in-flight read may predate it, so one more
+  // read follows once it lands. A reconcile needs no follow-up: any fresh read
+  // will do.
+  function refetchLists(id: string, owed: boolean) {
+    for (const queryKey of [
+      ["entries", id],
+      ["changes", id],
+    ]) {
+      const inFlight = qc.isFetching({ queryKey }) > 0;
+      const done = qc.invalidateQueries({ queryKey }, { cancelRefetch: false });
+      if (owed && inFlight) {
+        void done.then(() => qc.invalidateQueries({ queryKey }, { cancelRefetch: false }));
+      }
+    }
   }
 
   // On first sighting there is no earlier head to compare with. A listing
@@ -56,12 +68,19 @@ export function useWorkspaceFreshness() {
     if (fetchedAt && fetchedAt < startedAt) refetchLists(id, false);
   }
 
+  // A feed restored from IndexedDB is not a head worth recording: its fresh
+  // answer, moments later, would show the events since and refetch the listing
+  // a second time on every reload. The restored listing is already on screen,
+  // so waiting for the network answer before reconciling costs nothing visible.
+  const feedFresh = computed(() => feed.fetchedAt.value >= startedAt);
+
   watch(
-    [workspaceId, feed.head, feed.loading],
-    ([id, head, loading]) => {
-      // Wait for a real answer: an unloaded feed reads as head 0, and an empty
-      // workspace's real head is 0 too.
-      if (!id || loading) return;
+    [workspaceId, feed.head, feedFresh],
+    ([id, head, fresh]) => {
+      // Wait for a real answer from this page load: an unloaded feed reads as
+      // head 0 (an empty workspace's real head is 0 too), and a restored one is
+      // as old as the listing it would be checked against.
+      if (!id || !fresh) return;
       const prev = lastSeen.get(id);
       lastSeen.set(id, Math.max(prev ?? 0, head));
       if (prev === undefined) return reconcileRestored(id);
@@ -74,7 +93,7 @@ export function useWorkspaceFreshness() {
       const reachesBack = events.some((e) => e.seq <= prev);
       const fileChanged = events.some((e) => e.seq > prev && !isCommentOp(e.op));
       if (reachesBack && !fileChanged) return;
-      refetchLists(id);
+      refetchLists(id, true);
     },
     { immediate: true },
   );

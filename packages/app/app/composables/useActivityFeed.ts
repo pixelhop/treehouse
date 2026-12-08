@@ -42,6 +42,8 @@ export function useActivityFeed(workspaceId: Ref<string | undefined>) {
     head,
     operations,
     loading: query.isPending,
+    /** When the newest answer arrived: before this page load means it was restored from IndexedDB. */
+    fetchedAt: query.dataUpdatedAt,
     error: computed(() => (query.error.value as Error | null)?.message ?? null),
     /** The HTTP status of the last failed poll, if it failed. */
     errorStatus: computed(() => httpStatus(query.error.value)),
