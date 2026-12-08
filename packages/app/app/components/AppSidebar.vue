@@ -292,6 +292,13 @@ function stopRevealing() {
 }
 onBeforeUnmount(stopRevealing);
 
+/** Make `row` the one to bring into view (null: none), dropping any older one. */
+function revealRow(row: { path: string; pulse: boolean } | null) {
+  stopRevealing();
+  pendingRow = row;
+  scrollToPendingRow();
+}
+
 function scrollToPendingRow() {
   if (!pendingRow) return;
   void nextTick(() => {
@@ -339,10 +346,10 @@ function scrollToPendingRow() {
 watch(
   [() => ws.selectedPath.value, () => ws.selectedFolder.value],
   ([p, folder]) => {
-    if (!p) return;
-    treeUi.reveal(p, !!folder);
-    pendingRow = { path: p, pulse: false };
-    scrollToPendingRow();
+    // Any new selection, the workspace root included, retires the last reveal
+    // before its observer can answer for a row that's no longer selected.
+    revealRow(p ? { path: p, pulse: false } : null);
+    if (p) treeUi.reveal(p, !!folder);
   },
   { immediate: true },
 );
@@ -354,8 +361,7 @@ watch(
   (req) => {
     if (!req) return;
     treeUi.locateRequest.value = null;
-    pendingRow = { path: req.path, pulse: true };
-    scrollToPendingRow();
+    revealRow({ path: req.path, pulse: true });
   },
   { immediate: true },
 );
