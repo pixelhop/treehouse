@@ -63,4 +63,15 @@ export function useWorkspaceFreshness() {
     },
     { immediate: true },
   );
+
+  // The poll is also the first request to hear that this person was removed
+  // from the workspace, or that it was deleted. The listing would otherwise sit
+  // on its cached copy until it went stale; refetching it now runs into the same
+  // refusal and the workspace view's own no-access handling takes over.
+  watch(feed.errorStatus, (status) => {
+    const id = workspaceId.value;
+    if (!id || (status !== 403 && status !== 404)) return;
+    void qc.invalidateQueries({ queryKey: ["entries", id] });
+    void qc.invalidateQueries({ queryKey: ["workspace-meta", id] });
+  });
 }

@@ -6,6 +6,7 @@
 import { useQuery } from "@tanstack/vue-query";
 import type { Ref } from "vue";
 import type { FeedEvent, RecoveryOperationInfo } from "~/utils/activity";
+import { httpStatus } from "~/utils/apiError";
 
 // Recent window size and poll cadence (tunables — see the plan's Open Questions).
 const ACTIVITY_LIMIT = 200;
@@ -42,6 +43,8 @@ export function useActivityFeed(workspaceId: Ref<string | undefined>) {
     operations,
     loading: query.isPending,
     error: computed(() => (query.error.value as Error | null)?.message ?? null),
+    /** The HTTP status of the last failed poll, if it failed. */
+    errorStatus: computed(() => httpStatus(query.error.value)),
     refetch: () => query.refetch(),
   };
 }

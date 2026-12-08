@@ -204,10 +204,15 @@ watchEffect(() => {
   openFilePath = data.path;
 });
 
+// Not while editing: the listing refreshes in the background, and the editor
+// can still hold the older text. The editor reports what it loaded instead.
 watchEffect(() => {
   const entry = ws.selectedEntry.value;
-  if (entry) seenVersion.set(entry.path, entry.version);
+  if (entry && !editing.value) seenVersion.set(entry.path, entry.version);
 });
+function onEditorVersion(version: number) {
+  if (editorEntry.value) seenVersion.set(editorEntry.value.path, version);
+}
 
 /** Record that this file has been seen at the version that was on screen. */
 async function markFileSeen(path: string) {
@@ -859,6 +864,7 @@ async function copyPath() {
         class="h-full"
         :workspace-id="ws.workspace.value.id"
         :entry="editorEntry"
+        @version="onEditorVersion"
         @close="editing = false"
       />
       <!-- Full-bleed kinds fill the whole canvas. `relative` so the scripts

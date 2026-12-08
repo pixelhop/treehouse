@@ -97,6 +97,19 @@ const htmlRefs = computed<HtmlRefContext | null>(() =>
 );
 
 const content = computed(() => contentQuery.data.value ?? "");
+// The entry as it was when the text on screen was read. While a newer version
+// loads, the old text stays up as a placeholder, and anything that states a
+// version about what is displayed (a comment's anchor) must state the old one
+// until the new text lands, or it pins the quote against bytes it never saw.
+const shownEntry = shallowRef<FileEntry | null>(null);
+watchEffect(() => {
+  if (!contentQuery.isPlaceholderData.value) shownEntry.value = props.entry;
+});
+const renderedEntry = computed(() =>
+  contentQuery.isPlaceholderData.value && shownEntry.value?.path === props.entry?.path
+    ? shownEntry.value
+    : props.entry,
+);
 const loading = computed(() => contentQuery.isPending.value && needsBody.value);
 // A full-bleed page has no reading column around it, so the placeholder brings
 // its own — the same one the column gives every other document.
@@ -104,9 +117,9 @@ const loadingInset = computed(() => fillsCanvas(kind.value, props.mode));
 const error = computed(() => (contentQuery.error.value as Error | null)?.message ?? null);
 
 const view = computed(() =>
-  props.entry
+  renderedEntry.value
     ? viewer.value.render({
-        entry: props.entry,
+        entry: renderedEntry.value,
         fileSource: props.fileSource,
         content: content.value,
         mode: props.mode,
