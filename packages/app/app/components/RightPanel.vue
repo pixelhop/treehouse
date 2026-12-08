@@ -18,10 +18,12 @@ defineProps<{
 <template>
   <!-- File selected → info/history/share tabs. Folder selected → folder info + share. -->
   <div v-if="entry">
-    <FileInfoPanel :entry="entry" :workspace-id="workspace.id" />
+    <!-- Keyed by path: the panel holds per-file state (tab, open version,
+         menus) that must not carry over to the next file. -->
+    <FileInfoPanel :key="entry.path" :entry="entry" :workspace-id="workspace.id" />
   </div>
   <div v-else-if="folder">
-    <FolderInfoPanel :folder="folder" :workspace-id="workspace.id" />
+    <FolderInfoPanel :key="folder.path" :folder="folder" :workspace-id="workspace.id" />
   </div>
   <div v-else>
     <WorkspaceInfo

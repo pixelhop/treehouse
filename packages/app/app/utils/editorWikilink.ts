@@ -16,7 +16,7 @@ import { Plugin } from "@tiptap/pm/state";
 import { parseWikilinkInner, WIKILINK_START_RE, wikilinkLabel } from "shared";
 
 export interface EditorWikilinkContext {
-  /** Resolve a target against the files the reader can see (see FileSource.paths). */
+  /** Resolve a target against the files the reader can see (see FileSource.wikilinks). */
   resolve: (target: string) => string | null;
   /** Open a resolved file from a ⌘/Ctrl-click. */
   open: (path: string, fragment: string | null, event: MouseEvent) => void;

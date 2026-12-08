@@ -17,11 +17,20 @@ import { VIEWERS } from "~/utils/viewers";
 import type { FileEntry } from "~/composables/useTreehouseApi";
 
 const props = defineProps<{ workspaceId: string; entry: FileEntry }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; version: [version: number] }>();
 
 const workspaceId = computed(() => props.workspaceId);
 const entry = computed(() => props.entry);
 const fe = useFileEditor(workspaceId, entry);
+// The version the buffer is based on, which is what the reader has actually
+// seen: the listing can move on to a newer one while the buffer stays put.
+watch(
+  fe.loadedVersion,
+  (v) => {
+    if (v !== null) emit("version", v);
+  },
+  { immediate: true },
+);
 
 const kind = computed(() => VIEWERS[viewerKind(props.entry.contentType, props.entry.path)].editor);
 

@@ -1,23 +1,21 @@
 <script setup lang="ts">
 import type { VNode } from "vue";
-import IconChevron from "~icons/solar/alt-arrow-right-linear";
 // Build-time icons (unplugin-icons compiles these to inline SVG components).
 // Every name here is a literal, so none of them needs the runtime <Icon>
 // component: that one resolves names through the Iconify HTTP API and carries
 // per-instance refs, watchers and lifecycle hooks. The row actions render once
 // per visible row, so runtime icons meant thousands of network-dependent
-// component instances for artwork that never changes.
-import IconAddCircle from "~icons/solar/add-circle-linear";
-import IconMenuDots from "~icons/solar/menu-dots-bold";
+// component instances for artwork that never changes. The per-row ones are
+// drawn from a sprite (see utils/treeIcons) rather than each parsing its own
+// copy of the paths.
 import IconFileText from "~icons/solar/file-text-linear";
-import IconLock from "~icons/solar/lock-keyhole-minimalistic-linear";
-import IconPeople from "~icons/solar/users-group-rounded-linear";
 import { dropModeAt } from "~/composables/useFileTreeUi";
 import { appRouteFor } from "~/utils/markdownRefs";
 import { isDesktopShell } from "~/utils/runtimeSurface";
 import { openIntent } from "~/utils/tabs";
 import { rowMenuOnRightClick, type TreeRowAction } from "~/utils/treeRowMenu";
 import type { TreeNode } from "~/utils/treehouse";
+import { IconAddCircle, IconChevron, IconLock, IconMenuDots, IconPeople } from "~/utils/treeIcons";
 
 // `parent` is the folder path this list renders the children of ("" at the
 // root) — it tells the instance whether the shared new-file draft row belongs
@@ -277,6 +275,20 @@ function isAncestor(node: TreeNode): boolean {
   return node.isDir && !!props.selected?.startsWith(`${node.path}/`);
 }
 
+// The selection as far as this row and everything under it can tell: the
+// selected path when it is this node or inside it, else null. It stands in for
+// `selected` in the row's v-memo. A row whose subtree holds neither the old nor
+// the new selection renders identically either way, so it is skipped, subtree
+// and all, instead of every visible row re-rendering on every click. Its
+// children keep the old `selected` prop until the selection next enters this
+// subtree, and they can't tell the difference: no node under it is, or is an
+// ancestor of, either path.
+function selectionIn(node: TreeNode): string | null {
+  const s = props.selected;
+  if (!s) return null;
+  return s === node.path || isAncestor(node) ? s : null;
+}
+
 // Tabs: ⌘/Ctrl-click or a middle click opens the row in a new tab, and the row
 // menu offers the same. Only the open workspace's tree — a share's tree has no
 // tabs to open into. `openPath` answers false whenever tabs are off, and the
@@ -356,7 +368,9 @@ const restoreTo = useRestoreTo();
          row-local comparison. `selected === node.path` would be false both
          before and after selection moves between two files inside a nested
          folder, so the child would never receive the new value and the old
-         highlight would never clear. -->
+         highlight would never clear. `selectionIn` is the whole value wherever
+         the selection is inside the row, and null only where nothing below
+         the row could show it. -->
     <li
       v-for="node in nodes"
       :key="node.path"
@@ -364,7 +378,7 @@ const restoreTo = useRestoreTo();
         node,
         node.children,
         nodes,
-        selected,
+        selectionIn(node),
         showActions(node),
         ui.isExpanded(node.path),
         ui.draftParent.value,

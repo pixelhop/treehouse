@@ -302,6 +302,42 @@ describe("backlinks respect private files", () => {
   });
 });
 
+// Between requests the reader's view of the workspace is reused (see
+// readerContext). It must never answer from before a change it depends on.
+describe("backlinks after a change, with the view reused", () => {
+  it("drops a note the moment it is made private", async () => {
+    const ws = await freshWorkspace();
+    await put(ws.id, "Shared.md", "s");
+    await put(ws.id, "bob/diary.md", "Thinking about [[Shared]]", BOB);
+    expect(await backlinks(ws.id, "Shared.md", ALICE)).toEqual(["bob/diary.md"]);
+
+    await setNodePrivate({ workspaceId: ws.id, path: "bob", kind: "folder", ownerId: BOB });
+    expect(await backlinks(ws.id, "Shared.md", ALICE)).toEqual([]);
+  });
+
+  it("lists a note linking here as soon as it is written", async () => {
+    const ws = await freshWorkspace();
+    await put(ws.id, "Target.md", "t");
+    await put(ws.id, "a.md", "[[Target]]");
+    expect(await backlinks(ws.id, "Target.md")).toEqual(["a.md"]);
+
+    await put(ws.id, "b.md", "Also [[Target]]");
+    expect(await backlinks(ws.id, "Target.md")).toEqual(["a.md", "b.md"]);
+  });
+
+  it("follows a link to a newly written, closer same-named note", async () => {
+    const ws = await freshWorkspace();
+    await put(ws.id, "deep/Plan.md", "p");
+    await put(ws.id, "notes.md", "[[Plan]]");
+    expect(await backlinks(ws.id, "deep/Plan.md")).toEqual(["notes.md"]);
+
+    // Shallower, so [[Plan]] now reaches this one instead.
+    await put(ws.id, "Plan.md", "top");
+    expect(await backlinks(ws.id, "deep/Plan.md")).toEqual([]);
+    expect(await backlinks(ws.id, "Plan.md")).toEqual(["notes.md"]);
+  });
+});
+
 describe("moveWithLinks", () => {
   const actor = { principal: "human" as const, actorId: ALICE, access: asMember(ALICE) };
 

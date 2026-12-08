@@ -10,7 +10,7 @@
 // strip prefixes and node names come out right.
 import { useQuery } from "@tanstack/vue-query";
 import { isKeepFile } from "shared";
-import type { FileSource } from "~/utils/fileSource";
+import { type FileSource, wikilinkResolverFor } from "~/utils/fileSource";
 import { buildTree, findNode } from "~/utils/treehouse";
 import type { ShareFile } from "~/composables/usePublicShare";
 
@@ -127,7 +127,7 @@ export function useShareData(token: Ref<string>) {
     reachesSiblings: kind.value === "folder",
     // A folder share's wikilinks resolve among its own files only: a note
     // outside the share isn't something this link can reach.
-    paths: kind.value === "folder" ? () => entries.value.map((e) => e.path) : undefined,
+    wikilinks: kind.value === "folder" ? () => wikilinkResolverFor(entries.value) : undefined,
   }));
 
   async function submitPassword(password: string) {

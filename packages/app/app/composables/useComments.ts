@@ -143,6 +143,7 @@ export function createCommentUiState(): CommentUiState {
       composers.value = {};
       entries.value = {};
       trayOpen.value = true;
+      showResolved.value = false;
     },
   };
 }

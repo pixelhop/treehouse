@@ -15,11 +15,12 @@ import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { EditorContent, useEditor } from "@tiptap/vue-3";
 import IconComment from "~icons/solar/chat-round-line-linear";
-import { createWikilinkResolver, dirOf } from "shared";
+import { dirOf } from "shared";
 import { type EditorImageContext, workspaceImage } from "~/utils/editorImage";
 import { type EditorWikilinkContext, wikilinkNode } from "~/utils/editorWikilink";
 import { joinFrontMatter, splitFrontMatter } from "~/utils/frontmatter";
 import { appRouteFor } from "~/utils/markdownRefs";
+import { wikilinkResolverFor } from "~/utils/fileSource";
 import { openIntent } from "~/utils/tabs";
 import { capturePoint, captureRange } from "~/utils/commentHighlights";
 import {
@@ -107,9 +108,7 @@ const imageCtx = computed<EditorImageContext | null>(() => {
 // just places the caret, as on any other link while editing.
 const wsData = useWorkspaceData();
 const tabs = useWorkspaceTabs();
-const resolveWikilink = computed(() =>
-  createWikilinkResolver(wsData.entries.value.map((e) => e.path)),
-);
+const resolveWikilink = computed(() => wikilinkResolverFor(wsData.entries.value));
 const wikiCtx = computed<EditorWikilinkContext | null>(() => {
   const id = props.workspaceId;
   if (!id) return null;

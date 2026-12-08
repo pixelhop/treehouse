@@ -11,6 +11,7 @@ import { persistQueryClient } from "@tanstack/query-persist-client-core";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { del, delMany, get, keys, set } from "idb-keyval";
 import { cacheStep, sessionIdentity } from "~/utils/queryCacheOwner";
+import { serializePersistedClient } from "~/utils/queryCacheSerialize";
 
 const DAY = 1000 * 60 * 60 * 24;
 /** Prefix of each person's stored cache; also matches the shared key used before. */
@@ -46,6 +47,8 @@ export default defineNuxtPlugin((nuxtApp) => {
         removeItem: (k) => del(k),
       },
       key: cacheKeyFor(userId),
+      // Reuses each unchanged query's JSON: see utils/queryCacheSerialize.ts.
+      serialize: serializePersistedClient,
     });
     const [stop, restored] = persistQueryClient({
       queryClient,
