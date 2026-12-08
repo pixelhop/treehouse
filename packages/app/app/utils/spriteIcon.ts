@@ -11,18 +11,25 @@ import { type Component, type FunctionalComponent, h, render } from "vue";
 const SVG_NS = "http://www.w3.org/2000/svg";
 let sprite: SVGSVGElement | null = null;
 let nextId = 0;
+// Random per page load: a fixed id could be taken by user content first (a
+// Markdown heading keeps its id), and <use> would then point at that instead.
+const ID_PREFIX = `th-icon-${Math.random().toString(36).slice(2, 10)}-`;
 
 function spriteSheet(): SVGSVGElement {
   if (sprite?.isConnected) return sprite;
   sprite = document.createElementNS(SVG_NS, "svg");
   sprite.setAttribute("aria-hidden", "true");
   sprite.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
-  document.body.appendChild(sprite);
+  // First in the body, so a symbol wins any id lookup it shares with content.
+  document.body.prepend(sprite);
   return sprite;
 }
 
-/** Move a rendered icon's paths into the sprite; return its root attributes. */
-function addSymbol(icon: Component, id: string): Record<string, string> {
+/** Move a rendered icon's paths into a new sprite symbol; return its root attributes. */
+function addSymbol(
+  icon: Component,
+  id: string,
+): { symbol: SVGSymbolElement; attrs: Record<string, string> } {
   const host = document.createElement("div");
   render(h(icon), host);
   const svg = host.firstElementChild as SVGSVGElement;
@@ -34,16 +41,16 @@ function addSymbol(icon: Component, id: string): Record<string, string> {
   symbol.append(...Array.from(svg.childNodes));
   spriteSheet().appendChild(symbol);
   render(null, host);
-  return attrs;
+  return { symbol, attrs };
 }
 
 /** `icon`, drawn from a shared sprite instead of its own copy of the markup. */
 export function spriteIcon(icon: Component): FunctionalComponent {
-  const id = `th-icon-${nextId++}`;
-  let rootAttrs: Record<string, string> | null = null;
+  const id = `${ID_PREFIX}${nextId++}`;
+  let added: ReturnType<typeof addSymbol> | null = null;
   const SpriteIcon: FunctionalComponent = (_props, { attrs }) => {
-    if (!rootAttrs || !document.getElementById(id)) rootAttrs = addSymbol(icon, id);
-    return h("svg", { ...rootAttrs, ...attrs }, [h("use", { href: `#${id}` })]);
+    if (!added?.symbol.isConnected) added = addSymbol(icon, id);
+    return h("svg", { ...added.attrs, ...attrs }, [h("use", { href: `#${id}` })]);
   };
   // Pass every attribute through (a tooltip `title` included), not only the
   // class and listeners a functional component inherits by default.

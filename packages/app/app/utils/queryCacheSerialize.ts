@@ -11,35 +11,38 @@
 // order differs), so the default JSON.parse restore reads it unchanged.
 import type { PersistedClient } from "@tanstack/query-persist-client-core";
 
-const jsonByData = new WeakMap<object, string>();
+const memberByData = new WeakMap<object, string>();
 
-function dataJson(data: unknown): string {
-  if (typeof data !== "object" || data === null) return JSON.stringify(data);
-  let json = jsonByData.get(data);
-  if (json === undefined) {
-    json = JSON.stringify(data);
-    jsonByData.set(data, json);
+/**
+ * The `"data":…` member JSON.stringify would write for `data`, or "" where it
+ * would leave the member out (undefined, a function or symbol, a `toJSON` that
+ * returns undefined). Stringified as a property, so `toJSON` sees its key.
+ */
+function dataMember(data: unknown): string {
+  const memo = typeof data === "object" && data !== null;
+  let member = memo ? memberByData.get(data) : undefined;
+  if (member === undefined) {
+    member = JSON.stringify({ data }).slice(1, -1);
+    if (memo) memberByData.set(data, member);
   }
-  return json;
+  return member;
 }
 
-/** `json` (an object's JSON) with `key: valueJson` appended as its last member. */
-function withMember(json: string, key: string, valueJson: string): string {
-  const member = `${JSON.stringify(key)}:${valueJson}`;
+/** `json` (an object's JSON) with `member` (`"key":value`) appended last. */
+function withMember(json: string, member: string): string {
+  if (!member) return json;
   return json === "{}" ? `{${member}}` : `${json.slice(0, -1)},${member}}`;
 }
+
+const member = (key: string, valueJson: string) => `${JSON.stringify(key)}:${valueJson}`;
 
 type DehydratedQuery = PersistedClient["clientState"]["queries"][number];
 
 function queryJson(query: DehydratedQuery): string {
   const { state, ...head } = query;
   const { data, ...rest } = state;
-  // JSON.stringify drops an undefined member, so leave it out here too.
-  const stateJson =
-    data === undefined
-      ? JSON.stringify(rest)
-      : withMember(JSON.stringify(rest), "data", dataJson(data));
-  return withMember(JSON.stringify(head), "state", stateJson);
+  const stateJson = withMember(JSON.stringify(rest), dataMember(data));
+  return withMember(JSON.stringify(head), member("state", stateJson));
 }
 
 export function serializePersistedClient(client: PersistedClient): string {
@@ -47,8 +50,7 @@ export function serializePersistedClient(client: PersistedClient): string {
   const { queries, ...stateRest } = clientState;
   const clientStateJson = withMember(
     JSON.stringify(stateRest),
-    "queries",
-    `[${queries.map(queryJson).join(",")}]`,
+    member("queries", `[${queries.map(queryJson).join(",")}]`),
   );
-  return withMember(JSON.stringify(top), "clientState", clientStateJson);
+  return withMember(JSON.stringify(top), member("clientState", clientStateJson));
 }

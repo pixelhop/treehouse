@@ -283,6 +283,14 @@ const treeScroller = ref<HTMLElement | null>(null);
 // cleared, so a later tree refresh never drags the tree back after the user has
 // scrolled away.
 let pendingRow: { path: string; pulse: boolean } | null = null;
+// The one reveal still waiting to hear whether its row is in view. A newer
+// selection replaces it, so an older answer can never scroll the tree back.
+let revealing: IntersectionObserver | null = null;
+function stopRevealing() {
+  revealing?.disconnect();
+  revealing = null;
+}
+onBeforeUnmount(stopRevealing);
 
 function scrollToPendingRow() {
   if (!pendingRow) return;
@@ -301,13 +309,18 @@ function scrollToPendingRow() {
     // IntersectionObserver rather than measured here: reading the row's box
     // right after a click forced a layout of the whole page on every file open.
     const behavior: ScrollBehavior = want.pulse && !reduce ? "smooth" : "auto";
+    stopRevealing();
     const seen = new IntersectionObserver(
-      ([entry]) => {
-        seen.disconnect();
-        if ((entry?.intersectionRatio ?? 1) < 1) row.scrollIntoView({ block: "center", behavior });
+      (entries) => {
+        if (revealing !== seen) return;
+        stopRevealing();
+        if (entries.some((e) => e.intersectionRatio < 1)) {
+          row.scrollIntoView({ block: "center", behavior });
+        }
       },
       { root: box, threshold: 1 },
     );
+    revealing = seen;
     seen.observe(row);
     if (want.pulse) {
       // Restart the animation if the row is already pulsing.

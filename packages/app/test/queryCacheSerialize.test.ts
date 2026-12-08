@@ -38,6 +38,17 @@ describe("serializePersistedClient", () => {
     expect(roundTrip(c)).toEqual(reference(c));
   });
 
+  it("leaves out data JSON.stringify would leave out", () => {
+    const c = client([
+      query(["symbol"], { data: Symbol("x"), status: "success" }),
+      query(["fn"], { data: () => 1, status: "success" }),
+      query(["to-json-undefined"], { data: { toJSON: () => undefined }, status: "success" }),
+      query(["to-json-key"], { data: { toJSON: (key: string) => key }, status: "success" }),
+    ]);
+    expect(() => JSON.parse(serializePersistedClient(c))).not.toThrow();
+    expect(roundTrip(c)).toEqual(reference(c));
+  });
+
   it("handles an empty cache", () => {
     const c = client([]);
     expect(roundTrip(c)).toEqual(reference(c));
