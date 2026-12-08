@@ -101,14 +101,14 @@ const content = computed(() => contentQuery.data.value ?? "");
 // loads, the old text stays up as a placeholder, and anything that states a
 // version about what is displayed (a comment's anchor) must state the old one
 // until the new text lands, or it pins the quote against bytes it never saw.
+// The placeholder is only ever the same file's (see placeholderData above), so
+// the held entry is always this file's previous version.
 const shownEntry = shallowRef<FileEntry | null>(null);
 watchEffect(() => {
   if (!contentQuery.isPlaceholderData.value) shownEntry.value = props.entry;
 });
 const renderedEntry = computed(() =>
-  contentQuery.isPlaceholderData.value && shownEntry.value?.path === props.entry?.path
-    ? shownEntry.value
-    : props.entry,
+  contentQuery.isPlaceholderData.value ? shownEntry.value : props.entry,
 );
 const loading = computed(() => contentQuery.isPending.value && needsBody.value);
 // A full-bleed page has no reading column around it, so the placeholder brings
