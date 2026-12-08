@@ -295,14 +295,20 @@ function scrollToPendingRow() {
     pendingRow = null;
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const r = row.getBoundingClientRect();
-    const b = box.getBoundingClientRect();
     // A row already in view stays put, so clicking around inside the tree never
     // makes it jump. Off-screen rows go to the middle rather than the nearest
-    // edge, where they would sit half-hidden under the bottom fade.
-    if (r.top < b.top || r.bottom > b.bottom) {
-      row.scrollIntoView({ block: "center", behavior: want.pulse && !reduce ? "smooth" : "auto" });
-    }
+    // edge, where they would sit half-hidden under the bottom fade. Asked of an
+    // IntersectionObserver rather than measured here: reading the row's box
+    // right after a click forced a layout of the whole page on every file open.
+    const behavior: ScrollBehavior = want.pulse && !reduce ? "smooth" : "auto";
+    const seen = new IntersectionObserver(
+      ([entry]) => {
+        seen.disconnect();
+        if ((entry?.intersectionRatio ?? 1) < 1) row.scrollIntoView({ block: "center", behavior });
+      },
+      { root: box, threshold: 1 },
+    );
+    seen.observe(row);
     if (want.pulse) {
       // Restart the animation if the row is already pulsing.
       row.classList.remove("th-locate");

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/vue-query";
 import type { FileSource } from "~/utils/fileSource";
 import type { HtmlRefContext } from "~/utils/htmlRefs";
 import type { RefRewriteContext } from "~/utils/markdownRefs";
-import { createWikilinkResolver, dirOf } from "shared";
+import { dirOf } from "shared";
 import { viewerKind, type ViewerKind } from "~/utils/treehouse";
 import { fillsCanvas, VIEWERS } from "~/utils/viewers";
 import type { FileEntry } from "~/composables/useTreehouseApi";
@@ -73,11 +73,7 @@ const contentQuery = useQuery({
 // as authored and links are defused, rather than both pointing at the one file
 // the source does serve.
 const docDir = computed(() => (props.entry ? dirOf(props.entry.path) : ""));
-// Built once per file list rather than per render: it indexes every path.
-const resolveWikilink = computed(() => {
-  const paths = props.fileSource.paths?.();
-  return paths ? createWikilinkResolver(paths) : null;
-});
+const resolveWikilink = computed(() => props.fileSource.wikilinks?.() ?? null);
 const markdownRefs = computed<RefRewriteContext | null>(() =>
   props.entry
     ? {

@@ -55,6 +55,36 @@ export function useWorkspaceViewOnly() {
   return computed(() => metaQuery.data.value?.access?.canWrite === false);
 }
 
+/**
+ * The workspace's storage usage and plan. Its own composable so a component
+ * that only needs the plan (the comment overlay) doesn't build a whole
+ * useWorkspaceData() — the file tree and its listing — on every file open.
+ */
+export function useWorkspaceUsage(workspaceId: Ref<string | undefined>) {
+  const api = useTreehouseApi();
+  // Storage usage is a secondary, non-blocking fetch: its error is deliberately
+  // NOT folded into `loading`/`error`, so a failed usage call just hides the
+  // widget rather than erroring the whole workspace view.
+  return useQuery({
+    queryKey: ["usage", workspaceId],
+    queryFn: () => api.getUsage(workspaceId.value as string),
+    enabled: computed(() => !!workspaceId.value),
+    // Deliberately shorter than its sibling queries, and refetched on focus.
+    //
+    // This response carries the workspace's PLAN, not just its file counts, and
+    // billing state changes from a Stripe webhook at a moment the user never
+    // chose — a failed payment can begin a grace period while the tab sits open.
+    // At the five minutes the siblings use (and with this cache persisted to
+    // IndexedDB, so a reload does not clear it) someone could watch writes fail
+    // while the panel still showed a healthy plan.
+    //
+    // 30s matches the server's own plan-resolution TTL, so the two agree about
+    // how stale a plan is allowed to be.
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: true,
+  });
+}
+
 /** Authoritative metadata (name, icon, colour, access) for one workspace. */
 function useWorkspaceMeta(workspaceId: Ref<string | undefined>) {
   const api = useTreehouseApi();
@@ -181,27 +211,7 @@ export function useWorkspaceData() {
     return accessAt(restrictions.value, path, viewOnly.value) === "write";
   }
 
-  // Storage usage is a secondary, non-blocking fetch: its error is deliberately
-  // NOT folded into `loading`/`error`, so a failed usage call just hides the
-  // widget rather than erroring the whole workspace view.
-  const usageQuery = useQuery({
-    queryKey: ["usage", workspaceId],
-    queryFn: () => api.getUsage(workspaceId.value as string),
-    enabled: computed(() => !!workspaceId.value),
-    // Deliberately shorter than its sibling queries, and refetched on focus.
-    //
-    // This response carries the workspace's PLAN, not just its file counts, and
-    // billing state changes from a Stripe webhook at a moment the user never
-    // chose — a failed payment can begin a grace period while the tab sits open.
-    // At the five minutes the siblings use (and with this cache persisted to
-    // IndexedDB, so a reload does not clear it) someone could watch writes fail
-    // while the panel still showed a healthy plan.
-    //
-    // 30s matches the server's own plan-resolution TTL, so the two agree about
-    // how stale a plan is allowed to be.
-    staleTime: 30 * 1000,
-    refetchOnWindowFocus: true,
-  });
+  const usageQuery = useWorkspaceUsage(workspaceId);
   const usage = computed(() => usageQuery.data.value ?? null);
 
   // Files opened in this session, by the `updatedAt` that was current when

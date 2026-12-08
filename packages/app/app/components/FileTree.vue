@@ -1,23 +1,21 @@
 <script setup lang="ts">
 import type { VNode } from "vue";
-import IconChevron from "~icons/solar/alt-arrow-right-linear";
 // Build-time icons (unplugin-icons compiles these to inline SVG components).
 // Every name here is a literal, so none of them needs the runtime <Icon>
 // component: that one resolves names through the Iconify HTTP API and carries
 // per-instance refs, watchers and lifecycle hooks. The row actions render once
 // per visible row, so runtime icons meant thousands of network-dependent
-// component instances for artwork that never changes.
-import IconAddCircle from "~icons/solar/add-circle-linear";
-import IconMenuDots from "~icons/solar/menu-dots-bold";
+// component instances for artwork that never changes. The per-row ones are
+// drawn from a sprite (see utils/treeIcons) rather than each parsing its own
+// copy of the paths.
 import IconFileText from "~icons/solar/file-text-linear";
-import IconLock from "~icons/solar/lock-keyhole-minimalistic-linear";
-import IconPeople from "~icons/solar/users-group-rounded-linear";
 import { dropModeAt } from "~/composables/useFileTreeUi";
 import { appRouteFor } from "~/utils/markdownRefs";
 import { isDesktopShell } from "~/utils/runtimeSurface";
 import { openIntent } from "~/utils/tabs";
 import { rowMenuOnRightClick, type TreeRowAction } from "~/utils/treeRowMenu";
 import type { TreeNode } from "~/utils/treehouse";
+import { IconAddCircle, IconChevron, IconLock, IconMenuDots, IconPeople } from "~/utils/treeIcons";
 
 // `parent` is the folder path this list renders the children of ("" at the
 // root) — it tells the instance whether the shared new-file draft row belongs

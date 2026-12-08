@@ -26,7 +26,7 @@ export interface RefRewriteContext {
   /**
    * Resolve a `[[wikilink]]` target to a workspace path, or null when it names
    * nothing the reader can see. Built from the reader's own file list (see
-   * FileSource.paths). Absent where there is no list — then wikilinks render as
+   * FileSource.wikilinks). Absent where there is no list — then wikilinks render as
    * unresolved rather than being routed by guesswork.
    */
   resolveWikilink?: ((target: string) => string | null) | null;

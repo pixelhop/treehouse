@@ -37,12 +37,12 @@ const props = defineProps<{
 // Starting a comment is a write. In a read-only workspace the affordances are
 // withdrawn rather than left lit to fail on click — the same rule AppSidebar
 // applies to the file controls. Reading and existing highlights are untouched.
-const wsData = useWorkspaceData();
-const billingReadOnly = computed(() => wsData.usage.value?.billing.readOnly === true);
+const workspaceId = computed<string | undefined>(() => props.workspaceId);
+const usage = useWorkspaceUsage(workspaceId);
+const billingReadOnly = computed(() => usage.data.value?.billing.readOnly === true);
 
 const ui = useCommentUi();
 const qc = useQueryClient();
-const workspaceId = computed<string | undefined>(() => props.workspaceId);
 const path = computed<string | undefined>(() => props.path);
 const comments = useComments(workspaceId, path);
 

@@ -44,15 +44,20 @@ const kind = computed(() => viewerKind(props.entry.contentType, props.entry.path
 // fresh by the change feed (useWorkspaceFreshness), so opening a file — which
 // mounts this panel afresh — must not refetch them. The staleTime has to be
 // set here too: whether a mounting observer refetches is decided by its own.
+// Shallow for the same reason as the listing in useWorkspaceData: deep
+// reactivity wrapped every one of thousands of entries in a proxy each time a
+// file opened, which was most of the cost of opening one.
 const changesQuery = useQuery({
   queryKey: computed(() => ["changes", props.workspaceId]),
   queryFn: () => api.changes(props.workspaceId).then((r) => r.changes),
   staleTime: WORKSPACE_LIST_STALE_MS,
+  shallow: true,
 });
 const entriesQuery = useQuery({
   queryKey: computed(() => ["entries", props.workspaceId]),
   queryFn: () => api.list(props.workspaceId),
   staleTime: WORKSPACE_LIST_STALE_MS,
+  shallow: true,
 });
 
 // "Linked from": notes whose [[wikilinks]] or relative links reach this file,

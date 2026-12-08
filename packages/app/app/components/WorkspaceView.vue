@@ -16,7 +16,7 @@ import type { Crumb } from "~/components/PathBreadcrumb.vue";
 import { cardFields, cardLabel, declaredColumns, distinctStatuses } from "~/utils/board";
 import { isMarkdownPath } from "shared";
 import { basename } from "~/utils/format";
-import { workspaceFileSource } from "~/utils/fileSource";
+import { wikilinkResolverFor, workspaceFileSource } from "~/utils/fileSource";
 import { containsExecutableScript, contentIdentity } from "~/utils/htmlScripts";
 import { needsSetup } from "~/utils/setupPrompt";
 import {
@@ -37,7 +37,7 @@ const api = useTreehouseApi();
 // `paths` is what a [[wikilink]] may resolve to: the files this member can see
 // (the listing is already filtered for them server-side).
 const fileSource = computed(() =>
-  workspaceFileSource(api, ws.workspaceId.value ?? "", () => ws.entries.value.map((e) => e.path)),
+  workspaceFileSource(api, ws.workspaceId.value ?? "", () => wikilinkResolverFor(ws.entries.value)),
 );
 // Shared/persisted so collapsing the details panel survives page reloads and
 // moving between the workspace's pages (files, activity, trash).
