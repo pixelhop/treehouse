@@ -277,6 +277,20 @@ function isAncestor(node: TreeNode): boolean {
   return node.isDir && !!props.selected?.startsWith(`${node.path}/`);
 }
 
+// The selection as far as this row and everything under it can tell: the
+// selected path when it is this node or inside it, else null. It stands in for
+// `selected` in the row's v-memo. A row whose subtree holds neither the old nor
+// the new selection renders identically either way, so it is skipped, subtree
+// and all, instead of every visible row re-rendering on every click. Its
+// children keep the old `selected` prop until the selection next enters this
+// subtree, and they can't tell the difference: no node under it is, or is an
+// ancestor of, either path.
+function selectionIn(node: TreeNode): string | null {
+  const s = props.selected;
+  if (!s) return null;
+  return s === node.path || isAncestor(node) ? s : null;
+}
+
 // Tabs: ⌘/Ctrl-click or a middle click opens the row in a new tab, and the row
 // menu offers the same. Only the open workspace's tree — a share's tree has no
 // tabs to open into. `openPath` answers false whenever tabs are off, and the
@@ -356,7 +370,9 @@ const restoreTo = useRestoreTo();
          row-local comparison. `selected === node.path` would be false both
          before and after selection moves between two files inside a nested
          folder, so the child would never receive the new value and the old
-         highlight would never clear. -->
+         highlight would never clear. `selectionIn` is the whole value wherever
+         the selection is inside the row, and null only where nothing below
+         the row could show it. -->
     <li
       v-for="node in nodes"
       :key="node.path"
@@ -364,7 +380,7 @@ const restoreTo = useRestoreTo();
         node,
         node.children,
         nodes,
-        selected,
+        selectionIn(node),
         showActions(node),
         ui.isExpanded(node.path),
         ui.draftParent.value,

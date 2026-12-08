@@ -10,9 +10,9 @@
 import { usePrismaClient } from "db";
 import { tagKey, tidyTag } from "shared";
 import { tagIndexKey } from "shared/linkScan";
-import { catchUpLinkIndex, linkIndexKeyId, linkKeyHash, openTags } from "./link-index";
+import { linkIndexKeyId, linkKeyHash, openTags } from "./link-index";
 import type { AccessSubject } from "./acl";
-import { readerView } from "./links";
+import { type ReaderView, readerContext } from "./links";
 
 export interface TagSummary {
   /** As first written (by path order) among the notes the actor can read. */
@@ -31,15 +31,15 @@ export interface TagsView {
 }
 
 /** Index rows (current key, readable to the actor) with their decrypted tags. */
-async function readableTaggedRows(workspaceId: string, access: AccessSubject) {
-  const view = await readerView(workspaceId, access);
+async function readableTaggedRows(view: () => Promise<ReaderView>, workspaceId: string) {
   const rows = await usePrismaClient().fileLinks.findMany({
     where: { workspaceId, keyId: linkIndexKeyId(), tagNames: { not: null } },
     select: { sourcePath: true, tagNames: true },
     orderBy: { sourcePath: "asc" },
   });
+  const { readable } = await view();
   return rows
-    .filter((r) => view.readable.has(r.sourcePath))
+    .filter((r) => readable.has(r.sourcePath))
     .map((r) => ({ path: r.sourcePath, tags: openTags(workspaceId, r.tagNames) }));
 }
 
@@ -50,9 +50,9 @@ export async function listTags(opts: {
 }): Promise<TagsView> {
   const { workspaceId, access } = opts;
   if (!access?.userId) throw new Error("listTags requires a subject");
-  const complete = await catchUpLinkIndex(workspaceId);
+  const { complete, view } = await readerContext(workspaceId, access);
   const byKey = new Map<string, TagSummary>();
-  for (const row of await readableTaggedRows(workspaceId, access)) {
+  for (const row of await readableTaggedRows(view, workspaceId)) {
     for (const tag of row.tags) {
       const entry = byKey.get(tagKey(tag)) ?? { tag, paths: [] };
       entry.paths.push(row.path);
@@ -78,8 +78,8 @@ export async function filesWithTag(opts: {
   if (!access?.userId) throw new Error("filesWithTag requires a subject");
   const tag = tidyTag(opts.tag);
   if (!tag) return null;
-  const complete = await catchUpLinkIndex(workspaceId);
-  const view = await readerView(workspaceId, access);
+  const { complete, view: getView } = await readerContext(workspaceId, access);
+  const view = await getView();
   const rows = await usePrismaClient().fileLinks.findMany({
     where: {
       workspaceId,

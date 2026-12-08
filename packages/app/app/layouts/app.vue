@@ -7,6 +7,10 @@
 // default → light) whenever it changes.
 const theme = useTheme();
 watch(theme.effective, (eff) => applyTheme(eff), { immediate: true, deep: true });
+
+// The file listing and recent changes refresh from the change feed, once for
+// the whole signed-in app (see the composable).
+useWorkspaceFreshness();
 </script>
 
 <template>

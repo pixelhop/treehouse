@@ -3,9 +3,11 @@
 // open file is URL-driven (/w/<workspaceId>/<path>) so files are linkable and
 // back/forward works — selection is derived from the route, not stored.
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
+import type { Ref } from "vue";
 import { contentTypeFor, isSafeRelPath } from "shared";
 import { mapPool } from "~/utils/concurrency";
 import { ACTIVE_WS_KEY } from "~/utils/workspaceState";
+import { WORKSPACE_LIST_STALE_MS } from "~/composables/useWorkspaceFreshness";
 import { accessAt, buildTree, findNode, type TreeEntry } from "~/utils/treehouse";
 import { uniqueName, uploadPath } from "~/utils/upload";
 import {
@@ -38,6 +40,31 @@ interface MoveProblems {
   pending: string[];
   /** Notes whose links to a moved file couldn't be updated. */
   unlinked: string[];
+}
+
+/**
+ * Whether the current member can only read this workspace, for components
+ * rendered many times over (an activity row) that need nothing else.
+ * useWorkspaceData() costs four query observers, a session subscription and a
+ * dozen watchers and computeds per call; this reads the same cached workspace
+ * metadata through one observer.
+ */
+export function useWorkspaceViewOnly() {
+  const activeId = useState<string | null>(ACTIVE_WS_KEY, () => null);
+  const metaQuery = useWorkspaceMeta(computed(() => activeId.value ?? undefined));
+  return computed(() => metaQuery.data.value?.access?.canWrite === false);
+}
+
+/** Authoritative metadata (name, icon, colour, access) for one workspace. */
+function useWorkspaceMeta(workspaceId: Ref<string | undefined>) {
+  const api = useTreehouseApi();
+  return useQuery({
+    queryKey: ["workspace-meta", workspaceId],
+    queryFn: () => api.getWorkspaceById(workspaceId.value as string),
+    enabled: computed(() => !!workspaceId.value),
+    retry: retryUnlessRefused,
+    staleTime: 5 * 60 * 1000,
+  });
 }
 
 export function useWorkspaceData() {
@@ -115,13 +142,7 @@ export function useWorkspaceData() {
   });
 
   // Authoritative metadata (name/icon/colour) for the current workspace.
-  const metaQuery = useQuery({
-    queryKey: ["workspace-meta", workspaceId],
-    queryFn: () => api.getWorkspaceById(workspaceId.value as string),
-    enabled: computed(() => !!workspaceId.value),
-    retry: retryUnlessRefused,
-    staleTime: 5 * 60 * 1000,
-  });
+  const metaQuery = useWorkspaceMeta(workspaceId);
   const workspace = computed(
     () => metaQuery.data.value ?? workspaces.value.find((w) => w.id === workspaceId.value) ?? null,
   );
@@ -139,12 +160,14 @@ export function useWorkspaceData() {
     // read-only server state, so wrapping every entry in its own Proxy only to
     // have buildTree iterate them is pure overhead.
     //
-    // Deliberately no staleTime. The app-wide default is 0 (see
-    // plugins/vue-query.client.ts) so queries revalidate on mount and focus, and
-    // nothing invalidates `entries` when an agent or the CLI writes a file —
-    // focus revalidation is the only way those writes reach the sidebar. Raising
-    // it here would hide other people's changes for the length of the window.
+    // Not revalidated on mount or focus: this is the whole workspace in one
+    // response, megabytes for a large one, and every component that mounted
+    // refetched it. Other people's and agents' writes arrive through the change
+    // feed instead, which invalidates this the moment a file changes (see
+    // useWorkspaceFreshness). Your own writes invalidate it directly (refresh()).
     shallow: true,
+    staleTime: WORKSPACE_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
   });
   const entries = computed(() => entriesQuery.data.value?.entries ?? []);
   const icons = computed(() => entriesQuery.data.value?.icons ?? {});

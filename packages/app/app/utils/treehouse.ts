@@ -112,6 +112,23 @@ export function buildTree(
     ...nodeDetails(null, false),
     children: [],
   };
+  // Each node's children by kind and name. Searching `children` instead made
+  // building a folder of n files O(n²): a feed folder of a few thousand notes
+  // cost millions of comparisons on every listing refresh.
+  const childIndex = new Map<TreeNode, Map<string, TreeNode>>();
+  /** `parent`'s child of that name and kind, made by `make` the first time it's asked for. */
+  const childOf = (parent: TreeNode, name: string, isDir: boolean, make: () => TreeNode) => {
+    let siblings = childIndex.get(parent);
+    if (!siblings) childIndex.set(parent, (siblings = new Map()));
+    const key = isDir ? `d/${name}` : `f/${name}`;
+    let child = siblings.get(key);
+    if (!child) {
+      child = make();
+      parent.children.push(child);
+      siblings.set(key, child);
+    }
+    return child;
+  };
   for (const entry of entries) {
     const { path } = entry;
     const parts = path.split("/");
@@ -126,21 +143,18 @@ export function buildTree(
       // the leaf so the (now non-empty) folder still renders as empty.
       if (isLeaf && keep) return;
       const childPath = parts.slice(0, i + 1).join("/");
-      let child = node.children.find((c) => c.name === part && c.isDir !== isLeaf);
-      if (!child) {
-        child = {
-          name: part,
-          path: childPath,
-          isDir: !isLeaf,
-          conflicted: isLeaf && isConflictedCopy(part),
-          icon: icons[childPath] ?? null,
-          order: orders[childPath] ?? null,
-          ...privacy(node, childPath),
-          ...(isLeaf ? nodeDetails(entry, unseen) : nodeDetails(null, false)),
-          children: [],
-        };
-        node.children.push(child);
-      }
+      const parent = node;
+      const child = childOf(parent, part, !isLeaf, () => ({
+        name: part,
+        path: childPath,
+        isDir: !isLeaf,
+        conflicted: isLeaf && isConflictedCopy(part),
+        icon: icons[childPath] ?? null,
+        order: orders[childPath] ?? null,
+        ...privacy(parent, childPath),
+        ...(isLeaf ? nodeDetails(entry, unseen) : nodeDetails(null, false)),
+        children: [],
+      }));
       if (child.isDir) foldInto(child, entry, unseen);
       node = child;
     });

@@ -39,8 +39,8 @@ const api = useTreehouseApi();
 const fileSource = computed(() =>
   workspaceFileSource(api, ws.workspaceId.value ?? "", () => ws.entries.value.map((e) => e.path)),
 );
-// Shared/persisted so collapsing the details panel survives file navigation
-// (this component remounts per route) and page reloads.
+// Shared/persisted so collapsing the details panel survives page reloads and
+// moving between the workspace's pages (files, activity, trash).
 const {
   open: rightOpen,
   toggle: toggleRight,
@@ -135,9 +135,14 @@ const canWriteHere = computed(() =>
   ws.selectedPath.value ? ws.canWritePath(ws.selectedPath.value) : !ws.viewOnly.value,
 );
 
+// This view stays mounted while you move between files (the page is keyed by
+// workspace, not by path), so everything that describes the file on screen is
+// reset here. The viewer and details panel below are keyed by path and start
+// fresh on their own.
 watch(
   () => ws.selectedPath.value,
-  () => {
+  (path) => {
+    commentUi.resetForPath(path);
     viewMode.value = "rendered";
     editing.value = false;
     runScriptsOverride.value = null;
@@ -832,7 +837,9 @@ async function copyPath() {
          table, a long URL) used to slide the WHOLE document sideways, carrying
          headings and paragraphs off-screen with it. Wide children now scroll on
          their own axis (see .prose in tailwind.css). -->
-    <section class="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+    <!-- Keyed by path: each file opens at the top of a fresh viewer, as it did
+         when the whole page remounted per file. -->
+    <section :key="ws.selectedPath.value" class="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
       <!-- Edit mode: the editor owns the whole pane. -->
       <LazyFileEditor
         v-if="editing && ws.selectedEntry.value && ws.workspace.value"

@@ -77,17 +77,114 @@ export interface LinksView {
 }
 
 /** What an actor can see, for resolving links the way they would. */
-export async function readerView(workspaceId: string, access: AccessSubject) {
-  const acls = await listWorkspaceAcls(workspaceId);
-  const paths = await useFileService().listPaths(workspaceId, access, acls);
+export async function readerView(workspaceId: string, access: AccessSubject, acls?: AclRow[]) {
+  const rows = acls ?? (await listWorkspaceAcls(workspaceId));
+  const paths = await useFileService().listPaths(workspaceId, access, rows);
   return { paths, readable: new Set(paths), resolve: createWikilinkResolver(paths) };
+}
+
+export type ReaderView = Awaited<ReturnType<typeof readerView>>;
+
+// ---------------------------------------------------------------------------
+// Reuse between requests
+// ---------------------------------------------------------------------------
+//
+// Building a reader view lists every path in the workspace and indexes each
+// one's suffixes. In a workspace of ten thousand files that was most of the
+// time `/links` spent, on every file opened, for an answer that is usually "no
+// backlinks". So a view is reused while nothing it was built from has changed:
+//   - the same reader: user, role and key scope;
+//   - the same restrictions: the workspace's ACL rows, compared in full, so a
+//     grant changed or revoked is a different entry, never a stale one;
+//   - the same files: the change feed's head. Every write, move, delete and
+//     restore records an event as it changes the file, so an unchanged head
+//     means an unchanged set of paths. (Where the event lands just after the
+//     file, a view built in between already includes the change.)
+// Plus a short age limit, as a backstop. A view only ever answers "which of
+// these paths can this reader see"; a stale one could at worst miss a brand
+// new note for a moment, and never shows anything the reader can't see, as the
+// restrictions are always read fresh.
+//
+// Only the read-only answers use this. A rename decides what to rewrite from a
+// view built on the spot.
+
+const VIEW_MAX_AGE_MS = 60_000;
+/** Views are a few MB each in a big workspace; keep only the recent few. */
+const VIEW_CACHE_SIZE = 16;
+const views = new Map<string, { head: bigint | null; at: number; view: ReaderView }>();
+
+/** The workspace's newest change-feed seq: what moves whenever a file does. */
+async function feedHead(workspaceId: string): Promise<bigint | null> {
+  const agg = await usePrismaClient().changeEvent.aggregate({
+    where: { workspaceId },
+    _max: { seq: true },
+  });
+  return agg._max.seq ?? null;
+}
+
+async function reusableReaderView(
+  workspaceId: string,
+  access: AccessSubject,
+  head: bigint | null,
+): Promise<ReaderView> {
+  const acls = await listWorkspaceAcls(workspaceId);
+  const key = JSON.stringify([
+    workspaceId,
+    access.userId,
+    access.role,
+    access.keyScope ?? null,
+    [...acls].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+  ]);
+  const now = Date.now();
+  const held = views.get(key);
+  if (held && held.head === head && now - held.at < VIEW_MAX_AGE_MS) return held.view;
+  const view = await readerView(workspaceId, access, acls);
+  views.delete(key);
+  views.set(key, { head, at: now, view });
+  // Oldest first in insertion order: drop from the front.
+  while (views.size > VIEW_CACHE_SIZE) views.delete(views.keys().next().value as string);
+  return view;
+}
+
+// When the index was last found complete, per workspace. Catching up scans the
+// workspace's notes against the index; once it has found nothing to do, it will
+// find nothing again until a file changes, so it is skipped until the head
+// moves. The age limit keeps the periodic retry of unreadable notes going.
+const indexComplete = new Map<string, { head: bigint | null; at: number }>();
+
+async function linkIndexCaughtUp(workspaceId: string, head: bigint | null): Promise<boolean> {
+  const held = indexComplete.get(workspaceId);
+  if (held && held.head === head && Date.now() - held.at < VIEW_MAX_AGE_MS) return true;
+  const complete = await catchUpLinkIndex(workspaceId);
+  if (complete) indexComplete.set(workspaceId, { head, at: Date.now() });
+  else indexComplete.delete(workspaceId);
+  return complete;
+}
+
+/**
+ * For the read-only answers (backlinks, tags): whether the index is complete,
+ * and the reader's view, built only if asked for and reused between requests
+ * while nothing it depends on has changed.
+ */
+export async function readerContext(workspaceId: string, access: AccessSubject) {
+  const head = await feedHead(workspaceId);
+  const complete = await linkIndexCaughtUp(workspaceId, head);
+  let pending: Promise<ReaderView> | null = null;
+  const view = () => (pending ??= reusableReaderView(workspaceId, access, head));
+  return { complete, view };
+}
+
+/** Forget every reused view and index state. Tests only. */
+export function resetReaderCache(): void {
+  views.clear();
+  indexComplete.clear();
 }
 
 /** Notes (readable to the view) whose links reach `path`. */
 async function backlinkSources(
   workspaceId: string,
   path: string,
-  view: { readable: Set<string>; resolve: WikilinkResolver },
+  getView: () => Promise<{ readable: Set<string>; resolve: WikilinkResolver }>,
 ): Promise<string[]> {
   // Each stored hash maps back to how a link would have named `path`: a
   // wikilink name (a candidate, still to be resolved) or null for a markdown
@@ -98,6 +195,9 @@ async function backlinkSources(
     where: { workspaceId, keyId: linkIndexKeyId(), targets: { hasSome: [...byHash.keys()] } },
     select: { sourcePath: true, targets: true },
   });
+  // Most files have no backlinks at all: answer that without building a view.
+  if (rows.length === 0) return [];
+  const view = await getView();
   const reaches = (hash: string) => {
     const name = byHash.get(hash);
     if (name === undefined) return false;
@@ -182,14 +282,13 @@ export async function getLinks(opts: {
   const svc = useFileService();
   if (!(await svc.stat(workspaceId, path, access))) return null;
 
-  const complete = await catchUpLinkIndex(workspaceId);
-  const view = await readerView(workspaceId, access);
+  const { complete, view } = await readerContext(workspaceId, access);
   const backlinks = await backlinkSources(workspaceId, path, view);
   const tags = await noteTags(workspaceId, path);
   if (!opts.outgoing) return { path, backlinks, tags, complete };
 
   const body = await scannableBody(workspaceId, path, access);
-  const outgoing = body ? outgoingLinks(new TextDecoder().decode(body), path, view) : [];
+  const outgoing = body ? outgoingLinks(new TextDecoder().decode(body), path, await view()) : [];
   return { path, backlinks, outgoing, tags, complete };
 }
 
@@ -297,7 +396,7 @@ export async function moveWithLinks(args: {
   if (!(await indexBeforeRename(workspaceId, budget))) return { status: "links_pending" };
   const before = await readerView(workspaceId, access);
   const readable = before.readable.has(from);
-  const sources = readable ? await backlinkSources(workspaceId, from, before) : [];
+  const sources = readable ? await backlinkSources(workspaceId, from, async () => before) : [];
   const unscanned = readable
     ? (await unscannedLinkSources(workspaceId)).filter((p) => p !== from && before.readable.has(p))
     : [];

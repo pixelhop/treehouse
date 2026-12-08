@@ -25,6 +25,7 @@ import { MediaViewer, VIEWERS } from "~/utils/viewers";
 import { splitFrontMatter } from "~/utils/frontmatter";
 import type { FrontMatterData } from "~/utils/frontmatterData";
 import { loadFrontMatterData } from "~/utils/frontmatterFields";
+import { WORKSPACE_LIST_STALE_MS } from "~/composables/useWorkspaceFreshness";
 
 const props = defineProps<{ entry: FileEntry; workspaceId: string }>();
 
@@ -39,13 +40,21 @@ const fileName = computed(() => basename(props.entry.path));
 const contentType = computed(() => baseContentType(props.entry.contentType));
 const kind = computed(() => viewerKind(props.entry.contentType, props.entry.path));
 
+// Both are workspace-wide reads, shared with the rest of the view and kept
+// fresh by the change feed (useWorkspaceFreshness), so opening a file — which
+// mounts this panel afresh — must not refetch them. The staleTime has to be
+// set here too: whether a mounting observer refetches is decided by its own.
 const changesQuery = useQuery({
   queryKey: computed(() => ["changes", props.workspaceId]),
   queryFn: () => api.changes(props.workspaceId).then((r) => r.changes),
+  staleTime: WORKSPACE_LIST_STALE_MS,
+  refetchOnWindowFocus: false,
 });
 const entriesQuery = useQuery({
   queryKey: computed(() => ["entries", props.workspaceId]),
   queryFn: () => api.list(props.workspaceId),
+  staleTime: WORKSPACE_LIST_STALE_MS,
+  refetchOnWindowFocus: false,
 });
 
 // "Linked from": notes whose [[wikilinks]] or relative links reach this file,
@@ -122,11 +131,14 @@ watch(commentable, (ok) => {
 
 // Text-shaped kinds (the ones whose viewer reads the body) get word/line counts.
 const isTextual = computed(() => VIEWERS[kind.value].needsBody);
+// The same cache entry the viewer reads (FileViewer, with the workspace's file
+// source: key = workspace id, read = api.readFile), so opening a file downloads
+// its body once rather than once for the page and again for these counts.
 const textQuery = useQuery({
-  queryKey: computed(() => ["file-text", props.workspaceId, props.entry.path, props.entry.version]),
+  queryKey: computed(() => ["file", props.workspaceId, props.entry.path, props.entry.version]),
   queryFn: () => api.readFile(props.workspaceId, props.entry.path),
   enabled: computed(() => isTextual.value),
-  staleTime: 60_000,
+  staleTime: Number.POSITIVE_INFINITY,
 });
 const counts = computed(() => {
   const text = textQuery.data.value;
