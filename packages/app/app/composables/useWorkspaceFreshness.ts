@@ -38,6 +38,23 @@ export function useWorkspaceFreshness() {
   // The newest seq seen per workspace, so a switch back to one compares against
   // its own history rather than another workspace's sequence numbers.
   const lastSeen = new Map<string, number>();
+  const startedAt = Date.now();
+
+  // `cancelRefetch: false` keeps a fetch already in flight rather than
+  // restarting it: right for a reconcile, where any fresh read will do.
+  function refetchLists(id: string, cancelRefetch = true) {
+    void qc.invalidateQueries({ queryKey: ["entries", id] }, { cancelRefetch });
+    void qc.invalidateQueries({ queryKey: ["changes", id] }, { cancelRefetch });
+  }
+
+  // On first sighting there is no earlier head to compare with. A listing
+  // fetched this session is current (the feed it was read alongside is), but
+  // one restored from IndexedDB may predate events that are already in the
+  // restored feed, so it is reconciled once rather than trusted.
+  function reconcileRestored(id: string) {
+    const fetchedAt = qc.getQueryState(["entries", id])?.dataUpdatedAt;
+    if (fetchedAt && fetchedAt < startedAt) refetchLists(id, false);
+  }
 
   watch(
     [workspaceId, feed.head, feed.loading],
@@ -47,9 +64,8 @@ export function useWorkspaceFreshness() {
       if (!id || loading) return;
       const prev = lastSeen.get(id);
       lastSeen.set(id, Math.max(prev ?? 0, head));
-      // First sighting this session: nothing to compare against. The listing's
-      // own staleTime decides whether what's cached is recent enough.
-      if (prev === undefined || head <= prev) return;
+      if (prev === undefined) return reconcileRestored(id);
+      if (head <= prev) return;
       // Skipping the refetch needs proof that everything since `prev` was a
       // comment. The feed is only the newest 200 events, so that proof holds
       // only when the window reaches back past `prev`; after a burst it doesn't,
@@ -58,8 +74,7 @@ export function useWorkspaceFreshness() {
       const reachesBack = events.some((e) => e.seq <= prev);
       const fileChanged = events.some((e) => e.seq > prev && !isCommentOp(e.op));
       if (reachesBack && !fileChanged) return;
-      void qc.invalidateQueries({ queryKey: ["entries", id] });
-      void qc.invalidateQueries({ queryKey: ["changes", id] });
+      refetchLists(id);
     },
     { immediate: true },
   );

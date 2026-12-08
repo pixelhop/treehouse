@@ -204,12 +204,16 @@ watchEffect(() => {
   openFilePath = data.path;
 });
 
-// Not while editing: the listing refreshes in the background, and the editor
-// can still hold the older text. The editor reports what it loaded instead.
+// The listing refreshes in the background, ahead of what is on screen, so it
+// only seeds a file's first visit. After that the viewer and the editor report
+// the version they actually show (onShown, onEditorVersion).
 watchEffect(() => {
   const entry = ws.selectedEntry.value;
-  if (entry && !editing.value) seenVersion.set(entry.path, entry.version);
+  if (entry && !seenVersion.has(entry.path)) seenVersion.set(entry.path, entry.version);
 });
+function onShown(entry: { path: string; version: number }) {
+  if (entry.path === ws.selectedPath.value) seenVersion.set(entry.path, entry.version);
+}
 function onEditorVersion(version: number) {
   if (editorEntry.value) seenVersion.set(editorEntry.value.path, version);
 }
@@ -878,6 +882,7 @@ async function copyPath() {
           :mode="viewMode"
           :kind="canvasKind"
           :html-scripts="runScripts"
+          @shown="onShown"
         />
         <HtmlScriptsNotice
           v-if="showScriptsNotice"
@@ -1022,6 +1027,7 @@ async function copyPath() {
             :entry="ws.selectedEntry.value"
             :mode="viewMode"
             :kind="kind"
+            @shown="onShown"
           />
         </template>
       </div>

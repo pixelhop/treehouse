@@ -34,7 +34,7 @@ const props = withDefaults(
 // Media is loaded by the browser from a URL, not through `readText`, so its
 // failures never reach the query above. Surfacing them lets a caller react —
 // the public share viewer re-checks whether its unlock cookie has expired.
-const emit = defineEmits<{ mediaError: [] }>();
+const emit = defineEmits<{ mediaError: []; shown: [entry: FileEntry] }>();
 
 // Resolved by the parent (WorkspaceView) for the top-bar toggle; fall back to
 // computing it here so the component works standalone.
@@ -109,6 +109,16 @@ watchEffect(() => {
 });
 const renderedEntry = computed(() =>
   contentQuery.isPlaceholderData.value ? shownEntry.value : props.entry,
+);
+// Which version the reader actually has in front of them, once its text (if it
+// needs any) has arrived: what the catch-up watermark records on leaving.
+const bodyReady = computed(() => !needsBody.value || contentQuery.data.value !== undefined);
+watch(
+  [shownEntry, bodyReady],
+  ([entry, ready]) => {
+    if (entry && ready) emit("shown", entry);
+  },
+  { immediate: true },
 );
 const loading = computed(() => contentQuery.isPending.value && needsBody.value);
 // A full-bleed page has no reading column around it, so the placeholder brings
