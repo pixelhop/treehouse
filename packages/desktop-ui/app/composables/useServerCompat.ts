@@ -27,9 +27,14 @@ let firstAnswer: Promise<CompatVerdict | null> | null = null;
 let heading: RouteFacts | null = null;
 let watchingNavigations = false;
 
-/** Forget where a navigation was heading once it has ended. */
+/**
+ * Forget where a navigation was heading once it has ended. Compared as the
+ * same route object, which the router hands to the middleware and to its end
+ * hooks alike: by path, an older navigation ending would also clear a newer one
+ * still in flight to the same place.
+ */
 function forgetHeading(ended: RouteFacts) {
-  if (heading?.fullPath === ended.fullPath) heading = null;
+  if (heading === ended) heading = null;
 }
 
 export function useServerCompat() {
