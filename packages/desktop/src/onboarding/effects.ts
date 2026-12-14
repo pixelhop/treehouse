@@ -38,7 +38,7 @@ import {
   type OnboardingContext,
   type OnboardingEffects,
 } from "./machine";
-import { showFolderSuggestion, showSetup, stopOnClose, waitForAnswer } from "./screen";
+import { type Flow, showFolderSuggestion, showSetup, stopOnClose, waitForAnswer } from "./screen";
 import { rememberTrustedOrigin } from "./state";
 
 // The REAL Electron/fs/HTTP wiring behind the onboarding machine's effects. Kept
@@ -302,7 +302,7 @@ function isEmptyDir(p: string): boolean {
  * pick. Resolves to the folder to use, created, or null to ask again.
  */
 async function chooseFolder(
-  flow: object,
+  flow: Flow,
   ctx: OnboardingContext,
   name: string,
   probes: FolderProbes,
@@ -334,7 +334,7 @@ async function chooseFolder(
  * "choose a folder" arrived under the wrong name.
  */
 function showPickerBackdrop(
-  flow: object,
+  flow: Flow,
   ctx: OnboardingContext,
   suggested: FolderPlan,
 ): BrowserWindow | null {
@@ -456,7 +456,7 @@ const partitionFetch: typeof fetch = (input, init) =>
  * The flow's effects. `flow` identifies the flow on the set-up screen, so a
  * superseded flow cannot change what its successor shows.
  */
-export function createOnboardingEffects(flow: object): OnboardingEffects {
+export function createOnboardingEffects(flow: Flow): OnboardingEffects {
   return {
     async confirmTrust(ctx: OnboardingContext): Promise<boolean> {
       // TOFU in shell chrome: show the FULL origin and require an explicit continue

@@ -203,6 +203,17 @@ To decide: whether a sign-in that changes account is allowed while folders are l
 what it does to those folders (pause, unlink, keep), and whether Re-authenticate should
 name the account the folder was set up with.
 
+### Open question: a key whose mint was never answered
+
+If the server mints the folder's key and the answer is lost on the way back, the app
+cannot revoke a key it never learned the id of, and Retry mints a second one. The first
+stays in key management as an unused "Treehouse Desktop" key. It needs a dropped
+connection in the moment between the server committing and the app reading the answer,
+so it should be rare, and the key is visible and deletable. Closing it properly means
+the server recognising a repeated mint (an idempotency key on `POST /api/keys`), which
+is an API change this work has avoided. The device grant had no such gap, because the
+app polled for a key the server kept until it was collected.
+
 ### For step 6, the removal
 
 Merge only once no supported shell loads the website for onboarding. Then remove:

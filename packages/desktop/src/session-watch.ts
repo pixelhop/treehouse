@@ -1,6 +1,11 @@
 import { session } from "electron";
 import { WORKSPACE_PARTITION } from "./security";
-import { isSessionCookieName, sessionVerdict, type SessionVerdict } from "./session-state";
+import {
+  isSessionCookieName,
+  sessionVerdict,
+  type SessionVerdict,
+  waitUntilSignedIn,
+} from "./session-state";
 
 // Knowing when the person has signed in, without polling.
 //
@@ -70,53 +75,20 @@ export async function isSignedIn(apiOrigin: string | undefined): Promise<boolean
  * the wait from outside (the window it was shown in closed).
  *
  * A failed check while waiting is not fatal: the person may be mid-way through
- * signing in on a flaky connection, and the next cookie change checks again.
+ * signing in on a flaky connection. It is asked again shortly, and on the next
+ * cookie change.
  */
 export function waitForSignIn(
   apiOrigin: string,
   opts: { signal?: AbortSignal; stop?: (reject: (err: Error) => void) => () => void },
 ): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    let done = false;
-    let checking = false;
-    let again = false;
-    let unstop: (() => void) | undefined;
-    const finish = (fn: () => void) => {
-      if (done) return;
-      done = true;
-      listeners.delete(check);
-      opts.signal?.removeEventListener("abort", onAbort);
-      unstop?.();
-      fn();
-    };
-    const check = (): void => {
-      if (done) return;
-      if (checking) {
-        again = true;
-        return;
-      }
-      checking = true;
-      void checkSession(apiOrigin, opts.signal)
-        .then((verdict) => {
-          if (verdict === "signed-in") finish(resolve);
-        })
-        .catch(() => {})
-        .finally(() => {
-          checking = false;
-          if (again) {
-            again = false;
-            check();
-          }
-        });
-    };
-    const onAbort = () => finish(resolve);
-    if (opts.signal?.aborted) {
-      resolve();
-      return;
-    }
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
-    unstop = opts.stop?.((err) => finish(() => reject(err)));
-    listeners.add(check);
-    check();
+  return waitUntilSignedIn({
+    check: () => checkSession(apiOrigin, opts.signal),
+    onCue: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    signal: opts.signal,
+    stop: opts.stop,
   });
 }

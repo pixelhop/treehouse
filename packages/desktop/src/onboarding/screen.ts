@@ -23,9 +23,23 @@ import { viewFrom, type ViewDetail } from "./view";
 /** The set-up page in the bundled UI. */
 const SETUP_URL = bundleUrl("/setup");
 
+/**
+ * A flow's identity on the set-up screen. A type of its own rather than
+ * `object`, so that something else a flow has (its driver, say) cannot be passed
+ * where its identity is meant: that compiles with `object` and never matches.
+ */
+export interface Flow {
+  readonly setUpFlow: true;
+}
+
+/** A new flow's identity. */
+export function newFlow(): Flow {
+  return { setUpFlow: true };
+}
+
 /** The flow the screen is showing. Updates from any other flow are ignored, so a
  * superseded flow settling late cannot overwrite its successor's screen. */
-let owner: object | null = null;
+let owner: Flow | null = null;
 let state: OnboardingState | null = null;
 let detail: ViewDetail = { active: false, problem: false };
 let seq = 0;
@@ -52,7 +66,7 @@ function publish(): void {
 }
 
 /** A flow starts showing on the screen. */
-export function beginFlow(flow: object, start: OnboardingState): void {
+export function beginFlow(flow: Flow, start: OnboardingState): void {
   owner = flow;
   state = start;
   detail = { active: true, problem: false };
@@ -61,7 +75,7 @@ export function beginFlow(flow: object, start: OnboardingState): void {
 }
 
 /** The flow moved to another step. */
-export function showStep(flow: object, next: OnboardingState): void {
+export function showStep(flow: Flow, next: OnboardingState): void {
   if (flow !== owner) return;
   state = next;
   // The folder suggestion belongs to the folder step's picker only.
@@ -70,7 +84,7 @@ export function showStep(flow: object, next: OnboardingState): void {
 }
 
 /** A native dialog is (or is no longer) showing a problem with the flow. */
-export function showProblem(flow: object, problem: boolean): void {
+export function showProblem(flow: Flow, problem: boolean): void {
   if (flow !== owner) return;
   detail = { ...detail, problem };
   publish();
@@ -78,7 +92,7 @@ export function showProblem(flow: object, problem: boolean): void {
 
 /** The folder the picker suggests, shown behind the picker while it is open. */
 export function showFolderSuggestion(
-  flow: object,
+  flow: Flow,
   suggestion: { folderName: string; reclaim: boolean } | undefined,
 ): void {
   if (flow !== owner) return;
@@ -87,16 +101,17 @@ export function showFolderSuggestion(
 }
 
 /** The flow ended. A completed one is kept for the done screen. */
-export function endFlow(flow: object, outcome?: "completed"): void {
+export function endFlow(flow: Flow, outcome?: "completed"): void {
   if (flow !== owner) return;
   detail = { active: false, problem: false, outcome };
   pending = null;
   publish();
 }
 
-/** Whether the flow is waiting on the person's answer on the screen. */
-export function isAwaitingPerson(flow: object): boolean {
-  return flow === owner && pending !== null;
+/** Whether the flow is waiting on the person's answer on the screen. No flow
+ * waits on no one. */
+export function isAwaitingPerson(flow: Flow | null): boolean {
+  return flow !== null && flow === owner && pending !== null;
 }
 
 /** Bring the window forward: the step it is showing needs an answer. A deep link
@@ -156,7 +171,7 @@ interface Pending {
  * rejects with `CancelledByUserError` when the window closes.
  */
 export function waitForAnswer<T, R extends string>(
-  flow: object,
+  flow: Flow,
   kind: OnboardingAwaiting,
   win: BrowserWindow,
   judge: (arg: unknown) => Promise<Verdict<T, R>>,

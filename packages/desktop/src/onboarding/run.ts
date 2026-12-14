@@ -18,7 +18,15 @@ import {
   type OnboardingState,
   type Step,
 } from "./machine";
-import { beginFlow, endFlow, isAwaitingPerson, showProblem, showStep } from "./screen";
+import {
+  beginFlow,
+  endFlow,
+  type Flow,
+  isAwaitingPerson,
+  newFlow,
+  showProblem,
+  showStep,
+} from "./screen";
 import {
   clearOnboarding,
   computeFacts,
@@ -66,6 +74,8 @@ const journal: OnboardingJournal = {
 };
 
 let activeDriver: OnboardingDriver | null = null;
+/** `activeDriver`'s identity on the set-up screen. */
+let activeFlow: Flow | null = null;
 /** The in-flight run of `activeDriver`, so a supersede can await its settlement. */
 let activeRun: Promise<Step> | null = null;
 
@@ -87,7 +97,7 @@ export async function awaitFinishingFlow(): Promise<boolean> {
   if (!driver) return true;
   if (!["grant", "starting", "syncing"].includes(driver.state.step)) return false;
   // The grant step waits for the person's go-ahead before it mints.
-  if (isAwaitingPerson(driver)) return false;
+  if (isAwaitingPerson(activeFlow)) return false;
   await activeRun?.catch(() => {});
   return activeDriver === null;
 }
@@ -118,6 +128,7 @@ async function cancelActive(): Promise<void> {
   activeDriver.cancel();
   await activeRun?.catch(() => {}); // let the superseded driver settle
   activeDriver = null;
+  activeFlow = null;
   activeRun = null;
 }
 
@@ -213,7 +224,7 @@ async function resumeOnboardingInner(): Promise<Installed> {
 /** A flow that has started: its identity on the set-up screen, its driver, and
  * the driver's first run. */
 interface Launched {
-  flow: object;
+  flow: Flow;
   driver: OnboardingDriver;
   run: Promise<Step>;
 }
@@ -223,7 +234,7 @@ interface Launched {
 function launch(start: OnboardingState, onStep: (state: OnboardingState) => void): Launched {
   // The flow's identity on the set-up screen, made before the driver so its
   // effects can carry it.
-  const flow = {};
+  const flow = newFlow();
   const driver = new OnboardingDriver(start, {
     ...createOnboardingEffects(flow),
     onTransition: (state) => {
@@ -234,6 +245,7 @@ function launch(start: OnboardingState, onStep: (state: OnboardingState) => void
   });
   beginFlow(flow, start);
   activeDriver = driver;
+  activeFlow = flow;
   const run = driver.run();
   activeRun = run;
   return { flow, driver, run };
@@ -243,6 +255,7 @@ function launch(start: OnboardingState, onStep: (state: OnboardingState) => void
 function release(driver: OnboardingDriver): void {
   if (activeDriver === driver) {
     activeDriver = null;
+    activeFlow = null;
     activeRun = null;
   }
 }
@@ -285,10 +298,7 @@ function wasSuperseded(driver: OnboardingDriver): boolean {
  * Cancel, null when another flow superseded this one meanwhile, otherwise the
  * step the re-run ended on.
  */
-async function retryOnce(
-  flow: object,
-  driver: OnboardingDriver,
-): Promise<Step | "declined" | null> {
+async function retryOnce(flow: Flow, driver: OnboardingDriver): Promise<Step | "declined" | null> {
   showProblem(flow, true);
   const retry = await promptRetry(driver.state.ctx.error);
   showProblem(flow, false);
@@ -320,7 +330,7 @@ async function finishFlow(launched: Launched, persisted: PersistedOnboarding): P
 
 /** Record how a first-run flow ended and clear what it leaves behind. */
 function closeFlow(
-  flow: object,
+  flow: Flow,
   driver: OnboardingDriver,
   step: Step,
   persisted: PersistedOnboarding,
@@ -345,7 +355,7 @@ function closeFlow(
  * re-drive onboarding on every launch; the journal outlives that clear, and is
  * the ONLY thing that does.
  */
-function abandon(flow: object, driver: OnboardingDriver): FlowEnd {
+function abandon(flow: Flow, driver: OnboardingDriver): FlowEnd {
   const byUser = driver.state.ctx.cancelledByUser === true;
   journal.record(
     "outcome",
@@ -452,7 +462,7 @@ async function finishReauth(launched: Launched): Promise<Step> {
 /** Close the record of a re-auth, the same way `closeFlow` does for a first run:
  * without it a re-auth showed a "start" entry and its transitions but never how
  * it ended. */
-function closeReauth(flow: object, driver: OnboardingDriver, step: Step): void {
+function closeReauth(flow: Flow, driver: OnboardingDriver, step: Step): void {
   const byUser = driver.state.ctx.cancelledByUser === true;
   journal.record("outcome", driver.state, reauthOutcome(step, byUser));
   endFlow(flow, step === "syncing" ? "completed" : undefined);

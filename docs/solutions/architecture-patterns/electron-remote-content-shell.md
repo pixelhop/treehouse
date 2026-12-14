@@ -221,6 +221,15 @@ publishes and passes the person's answers back.
   session ended and sends the flow back to sign-in; a 403 or 404 reads as "this account
   doesn't have access to that workspace". The key goes to the folder's config file and
   nowhere else: not to the renderer, not to the onboarding journal.
+  One gap is left open: if the server mints the key and the answer never arrives (the
+  connection drops, or the request passes its 15-second limit), the app has no id to
+  revoke by, and Retry mints another. The unanswered key stays listed as "Treehouse
+  Desktop" in key management, used by nothing, until its owner deletes it. Closing the
+  gap needs the server to recognise a repeated request, which is a server change.
+- **A sign-in whose lookup fails is asked about again.** The watcher's one cue is the
+  cookie change, so a `get-session` that fails right after it would otherwise leave the
+  screen saying "signed in" for good. A failed lookup is repeated every few seconds
+  until it answers.
 
 The web app's own pages (`/connect`, `/connect/workspace`, `/link`, its sign-in) are
 unchanged, because shells released before this change still load them, and the CLI's
