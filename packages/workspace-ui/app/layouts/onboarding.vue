@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import logoUrl from "design/assets/logo/treehouse.svg";
 
-// A deliberately chromeless shell for the connect/* steps.
+// A deliberately chromeless shell for the steps of getting set up: the web app's
+// `/connect` and `/plans`, the desktop app's set-up screen and sign-in pages.
 //
 // Neither existing layout fits. `app` brings the workspace sidebar — which during
 // onboarding shows a workspace the user has not connected yet, next to a file tree
 // they cannot use. `default` brings marketing nav that links away mid-flow. Both
-// give someone halfway through a two-step flow somewhere else to go.
+// give someone halfway through a flow somewhere else to go.
 //
 // The mark is the one piece of chrome kept: with everything else stripped, a bare
-// form inside the desktop shell has nothing identifying it. It is not a link —
+// form inside the desktop app has nothing identifying it. It is not a link —
 // there is nowhere to go from here that isn't leaving the flow.
 //
 // No theme watch either: the active workspace's theme is the wrong input here,
