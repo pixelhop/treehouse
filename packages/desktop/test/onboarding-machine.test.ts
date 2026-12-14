@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DeviceGrantExpiredError, WorkspaceMismatchError } from "../src/auth";
+import { NoWorkspaceAccessError, SessionEndedError, WorkspaceMismatchError } from "../src/auth";
 import type { FolderPlan } from "../src/onboarding/folder";
 import {
+  CancelledByUserError,
   entryStep,
   FolderPickCancelledError,
   OnboardingDriver,
@@ -324,10 +325,10 @@ describe("OnboardingDriver", () => {
     expect(driver.state.ctx.recoverTo).toBe("grant");
   });
 
-  it("an expired approval returns to sign-in with a message", async () => {
+  it("a session that ended before the mint returns to sign-in with a message", async () => {
     const { fx } = fakeEffects({
       runGrant: async () => {
-        throw new DeviceGrantExpiredError();
+        throw new SessionEndedError();
       },
     });
     const driver = new OnboardingDriver(
@@ -336,7 +337,70 @@ describe("OnboardingDriver", () => {
     );
     expect(await driver.run()).toBe("error");
     expect(driver.state.ctx.recoverTo).toBe("signin");
-    expect(driver.state.ctx.error).toMatch(/expired/i);
+    expect(driver.state.ctx.error).toMatch(/session ended/i);
+    expect(driver.state.ctx.cancelledByUser).toBeUndefined();
+  });
+
+  it("an account without access to the workspace is told so, recoverable to the grant", async () => {
+    const { fx } = fakeEffects({
+      runGrant: async () => {
+        throw new NoWorkspaceAccessError();
+      },
+    });
+    const driver = new OnboardingDriver(
+      state("grant", { apiOrigin: "https://api.example.com" }),
+      fx,
+    );
+    expect(await driver.run()).toBe("error");
+    expect(driver.state.ctx.recoverTo).toBe("grant");
+    expect(driver.state.ctx.error).toMatch(/doesn't have access to that workspace/);
+  });
+
+  it("closing the window at sign-in stops the flow as the person's choice", async () => {
+    const { fx, calls } = fakeEffects({
+      hasSession: async () => false,
+      signIn: async () => {
+        throw new CancelledByUserError("The window was closed.");
+      },
+    });
+    const driver = new OnboardingDriver(state("signin", { apiOrigin: undefined }), fx);
+    expect(await driver.run()).toBe("error");
+    expect(driver.state.ctx.cancelledByUser).toBe(true);
+    expect(calls.grant).toBe(0);
+  });
+
+  it("closing the window at the workspace choice stops the flow as the person's choice", async () => {
+    const { fx } = fakeEffects({
+      chooseWorkspace: async () => {
+        throw new CancelledByUserError("The window was closed.");
+      },
+    });
+    const driver = new OnboardingDriver(
+      state("workspace", {
+        apiOrigin: "https://api.example.com",
+        workspaceId: undefined,
+        workspaceName: undefined,
+      }),
+      fx,
+    );
+    expect(await driver.run()).toBe("error");
+    expect(driver.state.ctx.cancelledByUser).toBe(true);
+  });
+
+  it("closing the window at the sync confirmation stops the flow as the person's choice", async () => {
+    const { fx, calls } = fakeEffects({
+      runGrant: async () => {
+        throw new CancelledByUserError("The window was closed.");
+      },
+    });
+    const driver = new OnboardingDriver(
+      state("grant", { apiOrigin: "https://api.example.com" }),
+      fx,
+    );
+    expect(await driver.run()).toBe("error");
+    expect(driver.state.ctx.cancelledByUser).toBe(true);
+    expect(driver.state.ctx.recoverTo).toBe("grant");
+    expect(calls.startSync).toBe(0);
   });
 
   it("a declined trust stops without loading anything", async () => {

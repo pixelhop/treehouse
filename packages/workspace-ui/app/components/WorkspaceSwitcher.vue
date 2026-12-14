@@ -104,9 +104,24 @@ const createMut = useMutation({
     // just made this workspace in the desktop app, so asking "sync a folder?" first
     // was one more click between them and the thing they came to do. The folder
     // picker's Cancel is the "not now".
-    void webApp.goToPage("/connect", { workspace: w.id, created: "1" });
+    await setUpFolderFor(w.id);
   },
 });
+
+/**
+ * Go on to syncing a workspace just made. Where the surface has its own folder
+ * set-up, it goes straight there, with the workspace opened first so it is what
+ * shows if set-up does not start; elsewhere, to the web app's connect page.
+ */
+async function setUpFolderFor(workspaceId: string) {
+  const startFolderSetup = usePlatform().startFolderSetup;
+  if (!startFolderSetup) {
+    void webApp.goToPage("/connect", { workspace: workspaceId, created: "1" });
+    return;
+  }
+  await navigateTo(`/w/${workspaceId}`);
+  startFolderSetup(workspaceId);
+}
 
 const updateMut = useMutation({
   mutationFn: async (vars: { id: string; patch: SavePayload }) => {

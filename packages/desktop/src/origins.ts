@@ -1,5 +1,5 @@
 // Trusted-origin model for the shell. The workspace window shows the bundled UI
-// (bundle-urls.ts) and, for sign-in and onboarding, the REMOTE web app; every
+// (bundle-urls.ts) and, for the pages it does not have, the REMOTE web app; every
 // security decision (navigation allow-list, trust-on-first-use) keys off which
 // origins are trusted. This module is pure (no Electron) so the policy is
 // unit-testable.
@@ -7,9 +7,9 @@
 import { bundleOrigin } from "./bundle-urls";
 
 export interface TrustedOrigins {
-  /** The web app origin: the deployed SPA whose sign-in and onboarding pages
-   * the workspace window loads, and whose address the bundled UI uses for
-   * shareable links. */
+  /** The web app origin: the deployed SPA whose invite, share and other pages
+   * the workspace window loads, whose descriptor names the API, and whose
+   * address the bundled UI uses for shareable links. */
   app: string;
   /** The API origin the SPA + daemon talk to (discovered via the well-known
    * descriptor, U4/U7). */

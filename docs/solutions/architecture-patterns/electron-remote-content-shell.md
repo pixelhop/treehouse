@@ -27,7 +27,7 @@ tags:
 
 ## Context
 
-The desktop app (`packages/desktop`) rendered the _deployed_ web app in an Electron window rather than bundling a second UI. Since 2026-12-14 the workspace itself is a bundled UI (`packages/desktop-ui`) served from a custom protocol, with its own sign-in, sign-up and forgot-password pages; onboarding (including its sign-in step) and the other web pages still load in the same window. See "Amended 2026-12-14" below for what that changes. Remote content in a native shell is a privileged-escalation surface: anything the page can reach, a compromised or phished page can reach too. Separately, the shell's webview looks like "the browser" but is not — which broke the hero invite flow in a validated P0.
+The desktop app (`packages/desktop`) rendered the _deployed_ web app in an Electron window rather than bundling a second UI. Since 2026-12-14 the workspace itself is a bundled UI (`packages/desktop-ui`) served from a custom protocol, with its own sign-in, sign-up and forgot-password pages, and setting the app up is the bundle's `/setup` screen; the remaining web pages (invites, email verification, password reset, plans) still load in the same window. See "Amended 2026-12-14" below for what that changes. Remote content in a native shell is a privileged-escalation surface: anything the page can reach, a compromised or phished page can reach too. Separately, the shell's webview looks like "the browser" but is not — which broke the hero invite flow in a validated P0.
 
 ## Guidance
 
@@ -75,11 +75,13 @@ The workspace window now shows two kinds of page:
   files and shipped in the app's resources). Every workspace route (`/w/…`,
   `/workspace`, `/dashboard`) is served from it. Main hands a navigation to one of
   those routes on the web origin over to the bundle (`handOffWorkspaceRoutes` in
-  `windows.ts`), which is how returning from onboarding's sign-in or `/link` lands on
-  the bundle. The bundle also has its own `/sign-in`, `/sign-up` and `/forgot-password`
-  pages, for a session that ended or a sign-out; these sign in through the forwarder.
-- **Web pages** from the web origin, as before: onboarding's sign-in, `/connect`,
-  `/link`, `/plans`, invites, email verification and password reset. The bundle sends
+  `windows.ts`), which is how returning from a web page such as an invite or `/plans`
+  lands on the bundle. The bundle also has its own `/sign-in`, `/sign-up` and
+  `/forgot-password` pages, for a session that ended or a sign-out, and `/setup`, the
+  first-run and add-a-folder screen; these sign in through the forwarder.
+- **Web pages** from the web origin, as before: `/plans`, invites, email verification
+  and password reset. Setting the app up no longer visits the web app's `/sign-in`,
+  `/connect` or `/link`. The bundle sends
   people to them with ordinary navigations (`useWebApp().goToPage`); a route the bundle
   does not have resolves to its catch-all page, which is marked as the web app's.
 
@@ -174,14 +176,61 @@ Known limits of the bundled UI:
 **Origins in main.** `new URL("treehouse-app://app").origin` is `"null"` in Node, so
 every origin check in main (`normalizeOrigin`, `mayExposeBridge`, the navigation
 allow-list, permissions, the argv origin) handles the bundle origin explicitly and
-refuses any other `"null"` origin. Each case is unit-tested. The bridge is exposed on
-the bundle and the web origin and is unchanged: no new methods.
+refuses any other `"null"` origin. Each case is unit-tested. The bridge's four folder
+methods are exposed on the bundle and the web origin as before; the `onboarding`
+namespace below is exposed on the bundle origin only.
+
+**Amended 2026-12-14: onboarding in the bundle.**
+
+Setting the app up used to be split between the main process's state machine and web
+pages that existed only for it. Main learnt what the page did from the outside: it
+polled the partition's cookies for a session, read sentinel navigations such as
+`/connect/chosen?workspace=…` for the person's choices, and ran the device-code grant
+(`/link?code=…` in app mode) to get a key. All of that is gone from the app. The
+machine still decides every step; the bundle's `/setup` page only shows the step main
+publishes and passes the person's answers back.
+
+- **The `onboarding` bridge namespace** (`BRIDGE_VERSION` 2): `getState()`,
+  `subscribe(cb)`, `chooseWorkspace(id)` and `confirmSync({ access, folder })`. The
+  preload adds it only when the page is on the bundle origin (`mayExposeOnboarding`),
+  so the web origin's bridge is unchanged. Every handler checks the sender too
+  (`isOnboardingSender`): the call must come from the workspace window's top frame on
+  a bundle URL. A subframe gets no preload in the first place.
+- **Still read and request.** What crosses out is a view built for display
+  (`onboarding/view.ts`): the step, which question is awaited, workspace ids and names,
+  folder basenames, a "needs a decision" flag and whether the flow finished. No paths,
+  no error text, no key. What crosses in are answers, and an answer is a hint: it is
+  accepted only while the machine is waiting for that exact question, and it is
+  validated first. `chooseWorkspace` refuses a malformed id, a workspace this computer
+  already syncs and one the signed-in account cannot open (checked against the API).
+  `confirmSync` refuses limits that are not `read`/`write` with an optional
+  folder path of at most 1024 characters and no control characters. There is no
+  `retry` or `cancel`: retrying, cancelling and choosing the folder still happen behind
+  native dialogs, so compromising the page buys at most answering the two questions the
+  person was about to answer on the same screen, with values the person could have
+  typed there.
+- **The session watcher** (`session-watch.ts`) replaces cookie polling. It listens to
+  the partition's cookie `changed` event, filtered to the session cookie and debounced,
+  and confirms with `get-session` through the API before telling the flow the person is
+  signed in. The cookie's value is never read.
+- **The direct mint** (`mintFolderKey` in `auth.ts`) replaces the device grant. Main
+  posts `POST /api/keys` with the session (name "Treehouse Desktop", human actor, the
+  chosen workspace and limits), checks the answer names that workspace and writes the
+  folder's config atomically. If the flow was superseded meanwhile, the answer names
+  another workspace or the write fails, it revokes the key it minted. A 401 means the
+  session ended and sends the flow back to sign-in; a 403 or 404 reads as "this account
+  doesn't have access to that workspace". The key goes to the folder's config file and
+  nowhere else: not to the renderer, not to the onboarding journal.
+
+The web app's own pages (`/connect`, `/connect/workspace`, `/link`, its sign-in) are
+unchanged, because shells released before this change still load them, and the CLI's
+device-code login still uses `/link?code=…`.
 
 ## Why This Matters
 
 **The cookie-partition trap (validated P0):** the shell's partition is a _separate cookie jar_ from the user's browser. Anything a web flow sets browser-side — session, and critically better-auth's _active organization_ — does not exist in the webview's session. The invite flow accepted membership in the browser (which called `setActive`), but the webview session fell back to the user's personal org, so the org-scoped workspace list omitted the invited workspace and the device grant livelocked (mint → mismatch → revoke → identical retry).
 
-**Rule: never build a shell flow on org/session state a browser flow set.** Resolve what you need authoritatively by id with membership checked server-side (see `/link`'s app mode resolving `?workspace` via a cross-org lookup instead of trusting the active-org list).
+**Rule: never build a shell flow on org/session state a browser flow set.** Resolve what you need authoritatively by id with membership checked server-side (see `/link`'s app mode resolving `?workspace` via a cross-org lookup instead of trusting the active-org list, and the bundle's direct mint, which names the workspace in the request and checks the answer names the same one).
 
 ## When to Apply
 

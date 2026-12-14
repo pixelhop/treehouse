@@ -1,14 +1,23 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  DeviceGrantExpiredError,
   GrantAbortedError,
-  type GrantDeps,
-  runDeviceGrant,
+  type MintDeps,
+  mintFolderKey,
+  NoWorkspaceAccessError,
+  parseMintAnswer,
+  SessionEndedError,
   WorkspaceMismatchError,
 } from "../src/auth";
+
+// The app mints a synced folder's key itself, with the session the person signed
+// in with, once they have confirmed the folder on the set-up screen. These pin
+// the request, how each answer is read, and that a key the folder will not use is
+// revoked rather than left live.
+
+const API = "https://api.example.com";
 
 function resp(status: number, body: unknown): Response {
   return {
@@ -18,238 +27,211 @@ function resp(status: number, body: unknown): Response {
   } as unknown as Response;
 }
 
-const CODE = {
-  device_code: "dev-code",
-  user_code: "ABCD-EFGH",
-  verification_uri: "https://api.example.com/link",
-  verification_uri_complete: "https://api.example.com/link?code=ABCD-EFGH",
-  expires_in: 600,
-  interval: 1,
+const MINTED = {
+  id: "key_1",
+  key: "th_secret",
+  name: "Treehouse Desktop",
+  actorType: "human",
+  workspaceId: "ws_1",
+  scope: null,
 };
 
-/** A fetch stub that serves the code POST, then a scripted sequence of polls. */
-function scriptedFetch(polls: Response[]): { fetch: typeof fetch; approvals: string[] } {
-  const approvals: string[] = [];
-  let i = 0;
-  const f = (async (url: string, init?: RequestInit) => {
-    if (String(url).includes("/api/device/code") && init?.method === "POST") return resp(200, CODE);
-    if (String(url).includes("/api/device/poll")) {
-      approvals.push(String(url));
-      return polls[i++] ?? resp(200, { status: "pending" });
-    }
-    throw new Error(`unexpected fetch ${url}`);
-  }) as unknown as typeof fetch;
-  return { fetch: f, approvals };
+interface Recorded {
+  requests: { url: string; init?: RequestInit }[];
+  revoked: string[];
 }
 
-const deps = (fetchImpl: typeof fetch): GrantDeps => ({
-  fetch: fetchImpl,
-  sleep: async () => {},
-  now: () => 1_000, // constant clock, well inside the 600s deadline
-});
+function harness(
+  answer: () => Promise<Response> | Response,
+  extra: Partial<MintDeps> = {},
+): { deps: MintDeps; seen: Recorded } {
+  const seen: Recorded = { requests: [], revoked: [] };
+  const deps: MintDeps = {
+    fetch: (async (url: string, init?: RequestInit) => {
+      seen.requests.push({ url: String(url), init });
+      return answer();
+    }) as unknown as typeof fetch,
+    revokeKey: async (id) => {
+      seen.revoked.push(id);
+    },
+    onRevokeError: () => {},
+    ...extra,
+  };
+  return { deps, seen };
+}
 
 function freshFolder(): string {
-  return mkdtempSync(join(tmpdir(), "th-grant-"));
+  return mkdtempSync(join(tmpdir(), "th-mint-"));
 }
 
-describe("runDeviceGrant", () => {
-  it("writes the minted key straight into the folder config on approval", async () => {
-    const root = freshFolder();
-    const { fetch } = scriptedFetch([
-      resp(200, { status: "pending" }),
-      resp(200, {
-        status: "approved",
-        api_key: "sk_secret",
-        api_key_id: "key_1",
-        workspace_id: "ws_1",
-        api_base: "https://api.example.com",
-      }),
-    ]);
-    let approvalLoaded = "";
-    const out = await runDeviceGrant(
-      {
-        apiBase: "https://api.example.com",
-        folderRoot: root,
-        expectWorkspaceId: "ws_1",
-        loadApproval: ({ userCode }) => {
-          approvalLoaded = userCode;
-        },
-        revokeKey: async () => {},
-      },
-      deps(fetch),
-    );
-    expect(out).toEqual({ keyId: "key_1", workspaceId: "ws_1" });
-    expect(approvalLoaded).toBe("ABCD-EFGH");
-    const cfg = JSON.parse(readFileSync(join(root, ".treehouse", "config.json"), "utf8"));
-    expect(cfg).toMatchObject({
-      apiBase: "https://api.example.com",
-      apiKey: "sk_secret",
+const opts = (root: string, limits?: { access: "read" | "write"; folder: string }) => ({
+  apiBase: API,
+  folderRoot: root,
+  workspaceId: "ws_1",
+  keyName: "Treehouse Desktop",
+  limits,
+});
+
+/** The request body, which the mint always sends as a JSON string. */
+function bodyOf(init: RequestInit | undefined): string {
+  const body = init?.body;
+  if (typeof body !== "string") throw new Error("expected a string body");
+  return body;
+}
+
+describe("mintFolderKey", () => {
+  it("asks for a human key for the workspace, named for the device", async () => {
+    const { deps, seen } = harness(() => resp(200, MINTED));
+    await mintFolderKey(opts(freshFolder()), { ...deps, writeConfig: () => {} });
+    expect(seen.requests).toHaveLength(1);
+    const [req] = seen.requests;
+    expect(req?.url).toBe(`${API}/api/keys`);
+    expect(req?.init?.method).toBe("POST");
+    expect(JSON.parse(bodyOf(req?.init))).toEqual({
+      name: "Treehouse Desktop",
+      actorType: "human",
       workspaceId: "ws_1",
-      keyId: "key_1",
     });
   });
 
-  it("rejects + revokes a mismatched workspace, writing no config", async () => {
+  it("sends the limits the person chose", async () => {
+    const { deps, seen } = harness(() => resp(200, MINTED));
+    await mintFolderKey(opts(freshFolder(), { access: "read", folder: "Docs" }), {
+      ...deps,
+      writeConfig: () => {},
+    });
+    expect(JSON.parse(bodyOf(seen.requests[0]?.init))).toMatchObject({
+      access: "read",
+      folder: "Docs",
+    });
+  });
+
+  it("writes the key into the folder's config and returns only its id", async () => {
     const root = freshFolder();
-    const { fetch } = scriptedFetch([
-      resp(200, {
-        status: "approved",
-        api_key: "sk_secret",
-        api_key_id: "key_wrong",
-        workspace_id: "ws_OTHER",
-      }),
-    ]);
-    const revoked: string[] = [];
+    const { deps, seen } = harness(() => resp(200, MINTED));
+    const out = await mintFolderKey(opts(root), deps);
+    expect(out).toEqual({ keyId: "key_1", workspaceId: "ws_1" });
+    expect(JSON.stringify(out)).not.toContain("th_secret");
+    const path = join(root, ".treehouse", "config.json");
+    expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
+      apiBase: API,
+      apiKey: "th_secret",
+      workspaceId: "ws_1",
+      keyId: "key_1",
+    });
+    // The file holds a credential, so only its owner may read it.
+    expect(statSync(path).mode & 0o077).toBe(0);
+    expect(seen.revoked).toEqual([]);
+  });
+
+  it("reads a 401 as an ended session", async () => {
+    const { deps } = harness(() => resp(401, {}));
+    await expect(mintFolderKey(opts(freshFolder()), deps)).rejects.toBeInstanceOf(
+      SessionEndedError,
+    );
+  });
+
+  it.each([403, 404])("reads a %i as no access to the workspace", async (status) => {
+    const { deps } = harness(() => resp(status, {}));
+    const err = await mintFolderKey(opts(freshFolder()), deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NoWorkspaceAccessError);
+    expect((err as Error).message).toMatch(/doesn't have access to that workspace/);
+  });
+
+  it("explains a refused limit, a busy server and any other failure", async () => {
+    for (const [status, text] of [
+      [400, /limits/],
+      [429, /busy/],
+      [500, /HTTP 500/],
+    ] as const) {
+      const { deps } = harness(() => resp(status, {}));
+      await expect(mintFolderKey(opts(freshFolder()), deps)).rejects.toThrow(text);
+    }
+  });
+
+  it("explains an unreachable server", async () => {
+    const { deps } = harness(() => Promise.reject(new TypeError("fetch failed")));
+    await expect(mintFolderKey(opts(freshFolder()), deps)).rejects.toThrow(/couldn't reach/);
+  });
+
+  it("revokes a key minted for another workspace", async () => {
+    const { deps, seen } = harness(() => resp(200, { ...MINTED, workspaceId: "ws_other" }));
     await expect(
-      runDeviceGrant(
-        {
-          apiBase: "https://api.example.com",
-          folderRoot: root,
-          expectWorkspaceId: "ws_1",
-          loadApproval: () => {},
-          revokeKey: async (id) => {
-            revoked.push(id);
-          },
-        },
-        deps(fetch),
-      ),
+      mintFolderKey(opts(freshFolder()), { ...deps, writeConfig: () => {} }),
     ).rejects.toBeInstanceOf(WorkspaceMismatchError);
-    expect(revoked).toEqual(["key_wrong"]);
-    // No config was written for the wrong workspace.
-    expect(() => readFileSync(join(root, ".treehouse", "config.json"), "utf8")).toThrow();
+    expect(seen.revoked).toEqual(["key_1"]);
   });
 
-  it("throws DeviceGrantExpiredError on a 410 poll", async () => {
-    const { fetch } = scriptedFetch([resp(410, { error: "expired_token" })]);
+  it("revokes the key when the config cannot be written", async () => {
+    const { deps, seen } = harness(() => resp(200, MINTED));
     await expect(
-      runDeviceGrant(
-        {
-          apiBase: "https://api.example.com",
-          folderRoot: freshFolder(),
-          expectWorkspaceId: "ws_1",
-          loadApproval: () => {},
-          revokeKey: async () => {},
+      mintFolderKey(opts(freshFolder()), {
+        ...deps,
+        writeConfig: () => {
+          throw new Error("disk full");
         },
-        deps(fetch),
-      ),
-    ).rejects.toBeInstanceOf(DeviceGrantExpiredError);
-  });
-
-  it("backs off on 429 slow_down then completes", async () => {
-    const root = freshFolder();
-    const { fetch, approvals } = scriptedFetch([
-      resp(429, { error: "slow_down" }),
-      resp(200, {
-        status: "approved",
-        api_key: "sk",
-        api_key_id: "key_1",
-        workspace_id: "ws_1",
       }),
-    ]);
-    const out = await runDeviceGrant(
-      {
-        apiBase: "https://api.example.com",
-        folderRoot: root,
-        expectWorkspaceId: "ws_1",
-        loadApproval: () => {},
-        revokeKey: async () => {},
-      },
-      deps(fetch),
-    );
-    expect(out.workspaceId).toBe("ws_1");
-    expect(approvals.length).toBe(2); // one throttled poll, one success
+    ).rejects.toThrow("disk full");
+    expect(seen.revoked).toEqual(["key_1"]);
   });
 
-  it("treats a mid-poll fetch rejection as transient and keeps polling to approval", async () => {
-    const root = freshFolder();
-    // First poll throws (a dropped request), the second succeeds. The whole grant
-    // must NOT be torn down by one transient network error.
-    let call = 0;
-    const fetchImpl = (async (url: string, init?: RequestInit) => {
-      if (String(url).includes("/api/device/code") && init?.method === "POST")
-        return resp(200, CODE);
-      call += 1;
-      if (call === 1) throw new Error("network reset");
-      return resp(200, {
-        status: "approved",
-        api_key: "sk",
-        api_key_id: "k",
-        workspace_id: "ws_1",
-      });
-    }) as unknown as typeof fetch;
-    const out = await runDeviceGrant(
-      {
-        apiBase: "https://api.example.com",
-        folderRoot: root,
-        expectWorkspaceId: "ws_1",
-        loadApproval: () => {},
-        revokeKey: async () => {},
-      },
-      deps(fetchImpl),
-    );
-    expect(out.workspaceId).toBe("ws_1");
-    expect(call).toBe(2); // one dropped poll, one success — not aborted
-  });
-
-  it("aborts the poll loop when the signal fires (superseded flow)", async () => {
-    const ac = new AbortController();
-    ac.abort();
-    const { fetch } = scriptedFetch([resp(200, { status: "pending" })]);
+  it("revokes a key that arrives after the flow was superseded", async () => {
+    const controller = new AbortController();
+    const { deps, seen } = harness(() => {
+      controller.abort();
+      return resp(200, MINTED);
+    });
+    let wrote = false;
     await expect(
-      runDeviceGrant(
-        {
-          apiBase: "https://api.example.com",
-          folderRoot: freshFolder(),
-          expectWorkspaceId: "ws_1",
-          loadApproval: () => {},
-          revokeKey: async () => {},
+      mintFolderKey(opts(freshFolder()), {
+        ...deps,
+        signal: controller.signal,
+        writeConfig: () => {
+          wrote = true;
         },
-        { ...deps(fetch), signal: ac.signal },
-      ),
+      }),
     ).rejects.toBeInstanceOf(GrantAbortedError);
+    expect(wrote).toBe(false);
+    expect(seen.revoked).toEqual(["key_1"]);
   });
 
-  it("logs (does not swallow) a failed mismatch-cleanup revoke", async () => {
-    const { fetch } = scriptedFetch([
-      resp(200, {
-        status: "approved",
-        api_key: "sk",
-        api_key_id: "key_wrong",
-        workspace_id: "ws_OTHER",
-      }),
-    ]);
-    const logged: string[] = [];
+  it("sends nothing for a flow already superseded", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { deps, seen } = harness(() => resp(200, MINTED));
     await expect(
-      runDeviceGrant(
-        {
-          apiBase: "https://api.example.com",
-          folderRoot: freshFolder(),
-          expectWorkspaceId: "ws_1",
-          loadApproval: () => {},
-          revokeKey: async () => {
-            throw new Error("revoke 500");
-          },
-        },
-        { ...deps(fetch), onRevokeError: (id) => logged.push(id) },
-      ),
-    ).rejects.toBeInstanceOf(WorkspaceMismatchError);
-    expect(logged).toEqual(["key_wrong"]);
+      mintFolderKey(opts(freshFolder()), { ...deps, signal: controller.signal }),
+    ).rejects.toBeInstanceOf(GrantAbortedError);
+    expect(seen.requests).toEqual([]);
   });
 
-  it("adopts the granted workspace when no expectation is set (create-workspace path)", async () => {
-    const root = freshFolder();
-    const { fetch } = scriptedFetch([
-      resp(200, { status: "approved", api_key: "sk", api_key_id: "k", workspace_id: "ws_new" }),
-    ]);
-    const out = await runDeviceGrant(
-      {
-        apiBase: "https://api.example.com",
-        folderRoot: root,
-        loadApproval: () => {},
-        revokeKey: async () => {},
+  it("keeps the real failure when the clean-up revoke fails too", async () => {
+    let reported = "";
+    const { deps } = harness(() => resp(200, { ...MINTED, workspaceId: "ws_other" }), {
+      revokeKey: async () => {
+        throw new Error("offline");
       },
-      deps(fetch),
-    );
-    expect(out.workspaceId).toBe("ws_new");
+      onRevokeError: (id) => {
+        reported = id;
+      },
+    });
+    await expect(
+      mintFolderKey(opts(freshFolder()), { ...deps, writeConfig: () => {} }),
+    ).rejects.toBeInstanceOf(WorkspaceMismatchError);
+    expect(reported).toBe("key_1");
+  });
+});
+
+describe("parseMintAnswer", () => {
+  it("takes the id, the key and the workspace", () => {
+    expect(parseMintAnswer(MINTED)).toEqual({ id: "key_1", key: "th_secret", workspaceId: "ws_1" });
+  });
+
+  it("refuses anything missing one of them", () => {
+    expect(parseMintAnswer(null)).toBeNull();
+    expect(parseMintAnswer("key")).toBeNull();
+    expect(parseMintAnswer({ ...MINTED, id: "" })).toBeNull();
+    expect(parseMintAnswer({ ...MINTED, key: 1 })).toBeNull();
+    expect(parseMintAnswer({ ...MINTED, workspaceId: undefined })).toBeNull();
   });
 });

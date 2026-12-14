@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isAppMode,
@@ -32,19 +31,12 @@ describe("sentinelUrl", () => {
     expect(url.searchParams.get("workspace")).toBe("a&b=c");
   });
 
-  // This is a real cross-package check, not a restatement of our own constant.
-  // The two halves live in different runtimes and cannot import each other, so the
-  // paths are duplicated by necessity — and drift is silent and expensive: the
-  // desktop workspace step would wait on a sentinel the web never navigates to,
-  // and hang until the five-minute timeout in windows.ts. Reading the desktop
-  // source is the only way to assert the pair actually agrees.
-  it("agrees with the desktop side's copy of the same paths", async () => {
-    const desktopContract = await readFile(
-      new URL("../../desktop/src/contract.ts", import.meta.url),
-      "utf8",
-    );
-    expect(desktopContract).toContain(`const SENTINEL_PATH = "${SENTINEL_PATH}"`);
-    expect(desktopContract).toContain(`const WORKSPACE_STEP_PATH = "${WORKSPACE_STEP_PATH}"`);
+  // Desktop builds released before the app had its own set-up screen watch for
+  // these exact paths, and wait out a five-minute timeout if the web app ever
+  // navigates elsewhere. They cannot be changed while those builds are supported.
+  it("keeps the paths released desktop builds watch for", () => {
+    expect(SENTINEL_PATH).toBe("/connect/chosen");
+    expect(WORKSPACE_STEP_PATH).toBe("/connect/workspace");
   });
 });
 
@@ -61,9 +53,8 @@ describe("isAppMode", () => {
   });
 });
 
-// The other half of the fragment contract in packages/desktop/src/contract.ts.
-// A round-trip test lives on the desktop side for building; this covers reading,
-// including the shapes a hand-typed fragment can produce.
+// The fragment released desktop builds write; this covers reading it, including
+// the shapes a hand-typed fragment can produce.
 
 describe("parseLinkedFromHash", () => {
   it("reads a single linked workspace", () => {

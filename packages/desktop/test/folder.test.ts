@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   checkOverride,
   filesOutsideBaseline,
+  isOwnEarlierFolder,
+  newFilesQuestion,
   planFolder,
   sanitizeFolderName,
   summarizePaths,
@@ -207,5 +209,43 @@ describe("summarizePaths", () => {
   it("shows the first few and counts the rest", () => {
     expect(summarizePaths(["a", "b", "c"], 2)).toBe("• a\n• b\n…and 1 more");
     expect(summarizePaths(["a"], 2)).toBe("• a");
+  });
+});
+describe("isOwnEarlierFolder", () => {
+  const flow = { workspaceId: "ws_1", apiOrigin: "https://api.example.com" };
+
+  it("accepts the same workspace on the same server", () => {
+    expect(
+      isOwnEarlierFolder({ workspaceId: "ws_1", apiBase: "https://api.example.com" }, flow),
+    ).toBe(true);
+  });
+
+  it("refuses another workspace, another server, or a config that can't say", () => {
+    expect(
+      isOwnEarlierFolder({ workspaceId: "ws_2", apiBase: "https://api.example.com" }, flow),
+    ).toBe(false);
+    expect(
+      isOwnEarlierFolder({ workspaceId: "ws_1", apiBase: "https://other.example.com" }, flow),
+    ).toBe(false);
+    expect(isOwnEarlierFolder({ workspaceId: "ws_1" }, flow)).toBe(false);
+    expect(isOwnEarlierFolder(null, flow)).toBe(false);
+    expect(isOwnEarlierFolder({}, {})).toBe(false);
+  });
+});
+
+describe("newFilesQuestion", () => {
+  it("speaks of one file in the singular", () => {
+    const q = newFilesQuestion(["notes.md"], "Acme", "Acme Docs");
+    expect(q.message).toBe("1 file in “Acme” isn't part of Acme Docs yet");
+    expect(q.detail).toBe(
+      "It was added after this folder stopped syncing. Syncing it again uploads it and shares it with everyone in Acme Docs:\n\n• notes.md",
+    );
+  });
+
+  it("speaks of several in the plural", () => {
+    const q = newFilesQuestion(["a.md", "b.md"], "Acme", "Acme Docs");
+    expect(q.message).toBe("2 files in “Acme” aren't part of Acme Docs yet");
+    expect(q.detail).toContain("They were added after this folder stopped syncing.");
+    expect(q.detail).toContain("uploads them and shares them with everyone in Acme Docs:");
   });
 });

@@ -52,6 +52,8 @@ export interface TrayActions {
 let tray: Tray | null = null;
 let actions: TrayActions | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+/** The menu as last rendered, for the e2e harness's tray mailbox. */
+let lastMenu: MenuItemConstructorOptions[] = [];
 
 export function createTray(a: TrayActions): Tray {
   actions = a;
@@ -106,7 +108,53 @@ function render(snapshot: StatusSnapshot): void {
   // the assets exist; the kind → art mapping is `trayIconKind`.
   tray.setTitle(trayGlyph(trayIconKind(agg)));
   tray.setToolTip(trayTooltip(agg));
-  tray.setContextMenu(Menu.buildFromTemplate(buildMenu(snapshot)));
+  lastMenu = buildMenu(snapshot);
+  tray.setContextMenu(Menu.buildFromTemplate(lastMenu));
+}
+
+/** The labels of the menu as last rendered, submenus nested. Separators have none
+ * and are left out. */
+export interface TrayMenuEntry {
+  label: string;
+  enabled: boolean;
+  submenu?: TrayMenuEntry[];
+}
+
+export function trayMenuEntries(items: MenuItemConstructorOptions[] = lastMenu): TrayMenuEntry[] {
+  return items.flatMap((item) => {
+    if (item.label === undefined) return [];
+    const sub = Array.isArray(item.submenu) ? trayMenuEntries(item.submenu) : undefined;
+    return [
+      { label: item.label, enabled: item.enabled !== false, ...(sub ? { submenu: sub } : {}) },
+    ];
+  });
+}
+
+/** Click the menu item at a label path (a submenu's label, then the item's), as a
+ * person would. Returns false when there is no such enabled item. */
+export function clickTrayItem(path: readonly string[]): boolean {
+  const item = findMenuItem(lastMenu, path);
+  if (!item || item.enabled === false || typeof item.click !== "function") return false;
+  (item.click as () => void)();
+  return true;
+}
+
+function findMenuItem(
+  items: MenuItemConstructorOptions[],
+  path: readonly string[],
+): MenuItemConstructorOptions | undefined {
+  let item: MenuItemConstructorOptions | undefined;
+  let level = items;
+  for (const label of path) {
+    item = level.find((i) => i.label === label);
+    if (!item) return undefined;
+    level = submenuOf(item);
+  }
+  return item;
+}
+
+function submenuOf(item: MenuItemConstructorOptions): MenuItemConstructorOptions[] {
+  return Array.isArray(item.submenu) ? item.submenu : [];
 }
 
 /** Report a menubar action that couldn't be carried out. A tray click has no

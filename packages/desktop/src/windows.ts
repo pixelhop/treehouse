@@ -3,7 +3,6 @@ import { BrowserWindow, dialog, session, shell, type WebContents } from "electro
 import { setBundleTarget, setFailedNavigationHandler } from "./bundle-server";
 import { bundleUrlForWebRoute, bundleWorkspaceUrl, isBundleApiPage } from "./bundle-urls";
 import { failedDownloadDetail } from "./downloads";
-import { parseWorkspaceSentinel } from "./contract";
 import { sameServer, type TrustedOrigins } from "./origins";
 import {
   isAllowedFrameNavigation,
@@ -82,9 +81,7 @@ let workspaceOrigins: TrustedOrigins | null = null;
 /**
  * Whether a web page may hand the window over to the bundled UI right now.
  * Registered by main.ts: not while onboarding runs, because then the flow owns
- * the window and loads each step itself. Sign-in, for one, lands on
- * `/workspace` the moment it succeeds, and following that would race the flow's
- * own next step.
+ * the window and shows its set-up screen itself.
  */
 let mayHandOffToBundle: () => boolean = () => true;
 
@@ -102,7 +99,15 @@ export function setBundleHandoffGate(fn: () => boolean): void {
  */
 function handOffWorkspaceRoutes(win: BrowserWindow, origins: TrustedOrigins): void {
   const handOff = (url: string): void => {
-    if (!mayHandOffToBundle()) return;
+    if (!mayHandOffToBundle()) {
+      // A flow shows every step in the bundled UI, so a web page here means
+      // something led the window off the set-up screen. Only the path is logged:
+      // a query can carry a code or a token.
+      if (isOnOrigin(url, origins.app)) {
+        console.warn(`[onboarding] web page committed during flow: ${new URL(url).pathname}`);
+      }
+      return;
+    }
     const bundle = bundleUrlForWebRoute(url, origins.app);
     if (bundle !== null) void win.loadURL(bundle);
   };
@@ -110,6 +115,14 @@ function handOffWorkspaceRoutes(win: BrowserWindow, origins: TrustedOrigins): vo
   win.webContents.on("did-navigate-in-page", (_e, url, isMainFrame) => {
     if (isMainFrame) handOff(url);
   });
+}
+
+function isOnOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -138,42 +151,21 @@ function returnFromApiPages(win: BrowserWindow): void {
   });
 }
 
-/**
- * Called when the workspace window navigates to a connect sentinel OUTSIDE an
- * onboarding flow — i.e. the user asked, from the normal workspace UI, to connect
- * a folder for a workspace. Registered by main.ts.
- *
- * Without this the only listener is the one `awaitNavigationSignal` attaches for
- * the duration of the workspace step, so a page could ask for a folder and
- * nothing would be listening. That is why creating a workspace inside the app
- * used to leave you with no folder and no prompt.
- *
- * The workspace id here is a request from a page, not proof of anything: the flow
- * it starts re-resolves that id through a membership-checked lookup, and still
- * needs the user to choose a folder and approve a grant.
- */
-// The handler receives the origin the sentinel was validated against, not just the
-// id. The navigation is only accepted because it matched THIS window's
-// `origins.app`; resolving the workspace against a different trusted origin would
-// look up the id on a server that never issued it.
-let sentinelHandler: ((workspaceId: string, appOrigin: string) => void) | null = null;
-
-export function setWorkspaceSentinelHandler(
-  fn: (workspaceId: string, appOrigin: string) => void,
-): void {
-  sentinelHandler = fn;
-}
-
 /** The live workspace window, or null if none is open. */
 export function getWorkspaceWindow(): BrowserWindow | null {
   return workspaceWindow && !workspaceWindow.isDestroyed() ? workspaceWindow : null;
 }
 
+/** The server the live workspace window was opened for, or null if none is open. */
+export function getWorkspaceOrigins(): TrustedOrigins | null {
+  return getWorkspaceWindow() ? workspaceOrigins : null;
+}
+
 /**
  * Open (or focus, if already open for this server) the workspace window on
- * `url`: a bundled UI URL for the workspace, a web app URL for sign-in and
- * onboarding. The window is destroyed — not hidden — when closed, to shed
- * Chromium memory; the tray keeps the process alive.
+ * `url`, a bundled UI URL: the workspace, or the set-up screen. The window is
+ * destroyed — not hidden — when closed, to shed Chromium memory; the tray keeps
+ * the process alive.
  */
 export function openWorkspaceWindow(url: string, origins: TrustedOrigins): BrowserWindow {
   const existing = getWorkspaceWindow();
@@ -199,16 +191,6 @@ export function openWorkspaceWindow(url: string, origins: TrustedOrigins): Brows
     workspaceWindowOptions(WORKSPACE_PARTITION, preloadPath(), origins.app),
   );
   hardenWebContents(win.webContents, origins);
-  // Watch for a connect request from the normal workspace UI, for the window's
-  // whole life. `awaitNavigationSignal` covers the onboarding step; this covers
-  // everything else. It defers while a flow is running so the two never both act
-  // on one navigation — the step's own listener owns it then.
-  win.webContents.on("will-navigate", (e, url) => {
-    const workspaceId = parseWorkspaceSentinel(url, origins.app);
-    if (workspaceId === null || sentinelHandler === null) return;
-    e.preventDefault(); // a signal, not a destination
-    sentinelHandler(workspaceId, origins.app);
-  });
   handOffWorkspaceRoutes(win, origins);
   returnFromApiPages(win);
   win.once("ready-to-show", () => win.show());
@@ -221,77 +203,11 @@ export function openWorkspaceWindow(url: string, origins: TrustedOrigins): Brows
 }
 
 /**
- * Create-or-reuse the locked-down workspace window and load a specific URL into
- * it: the bundled workspace UI, or an onboarding page (sign-in, device approval)
- * on the web app. The URL must be within the allow-listed origins.
+ * Create-or-reuse the locked-down workspace window and load a specific bundled UI
+ * URL into it.
  */
 export function loadInWorkspaceWindow(url: string, origins: TrustedOrigins): BrowserWindow {
   const win = openWorkspaceWindow(url, origins);
   if (win.webContents.getURL() && win.webContents.getURL() !== url) void win.loadURL(url);
   return win;
-}
-
-/**
- * Wait for the workspace window to attempt a navigation the caller recognises, and
- * resolve with whatever that navigation carried. This is how a WEB step returns a
- * result to the shell without the shell exposing any callable surface to remote
- * content (no preload, no IPC — see security.ts).
- *
- * The recognised navigation is CANCELLED rather than followed: the sentinel is a
- * signal, not a destination, so the window stays on the step it was showing while
- * the shell takes over. (The app still serves the sentinel route, so a plain
- * browser — with no shell listening — lands somewhere sane instead of a 404.)
- *
- * `will-navigate` is the right hook because the web step performs a FULL document
- * navigation. A client-side Vue-router push would not fire it — which is exactly
- * why the web side must not use `navigateTo` for the hand-off.
- *
- * Resolves null if the signal aborts or the window closes; rejects on timeout, so
- * a step that never completes surfaces as a recoverable error rather than hanging
- * onboarding forever (mirrors `waitForSession`).
- */
-export function awaitNavigationSignal<T>(
-  win: BrowserWindow,
-  recognise: (url: string) => T | null,
-  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
-): Promise<T | null> {
-  const timeoutMs = opts.timeoutMs ?? 5 * 60_000;
-  return new Promise<T | null>((resolve, reject) => {
-    const wc = win.webContents;
-    let settled = false;
-    const finish = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      wc.off("will-navigate", onNavigate);
-      win.off("closed", onClosed);
-      opts.signal?.removeEventListener("abort", onAbort);
-      fn();
-    };
-
-    const onNavigate = (e: Electron.Event, url: string): void => {
-      const value = recognise(url);
-      if (value === null) return; // ordinary navigation — keep waiting
-      e.preventDefault(); // a signal, not a destination
-      finish(() => resolve(value));
-    };
-    const onClosed = (): void => finish(() => resolve(null));
-    const onAbort = (): void => finish(() => resolve(null));
-    // A non-finite timeout means "wait as long as the window is open" — and must
-    // not reach setTimeout, which coerces Infinity to ~1ms and fires at once.
-    const timer = Number.isFinite(timeoutMs)
-      ? setTimeout(
-          () => finish(() => reject(new Error("timed out waiting for the step to finish"))),
-          timeoutMs,
-        )
-      : null;
-
-    if (opts.signal?.aborted) {
-      finish(() => resolve(null));
-      return;
-    }
-    wc.on("will-navigate", onNavigate);
-    win.once("closed", onClosed);
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }

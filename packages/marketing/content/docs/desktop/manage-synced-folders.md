@@ -3,7 +3,7 @@ title: Manage synced folders
 description: Check sync status, pause, move or stop syncing a folder, add another workspace, and sign out, all from the Treehouse icon in your menu bar.
 type: how-to
 position: 3
-updated: 2026-10-12
+updated: 2026-12-14
 related:
   - /docs/desktop/how-sync-works
   - /docs/desktop/sync-with-the-cli
@@ -32,7 +32,7 @@ Hover over a folder in the menu to see where it lives on your Mac and what you c
 - **Open in Finder** opens the folder.
 - **Open Workspace** opens this folder's workspace in the app's window.
 - **Pause Syncing** stops this folder syncing until you choose **Resume Syncing**. Your changes wait on your computer and are uploaded when you resume.
-- **Re-authenticate…** appears instead when the folder shows **Sign in needed**. It asks you to sign in and approve the folder again.
+- **Re-authenticate…** appears instead when the folder shows **Sign in needed**. It shows **Ready to sync** for the folder, after asking you to sign in if the app is signed out. Select **Connect to** followed by the workspace's name to give the folder a new key.
 - **Change Location…** moves the folder somewhere else on your Mac and keeps it connected. Choose the new parent folder and select **Move Here**. Use this rather than dragging the folder in Finder.
 - **Stop Syncing This Folder…** disconnects it for good. You'll be asked to confirm with **Stop Syncing**.
 
@@ -40,7 +40,7 @@ Stopping syncing doesn't delete anything. The folder and its files stay on your 
 
 ## The main menu
 
-- **Open Workspace** opens the web app in its own window.
+- **Open Workspace** opens your workspace in the app's own window.
 - **Add a Folder…** syncs another workspace (or the same one again after you stopped syncing it). It walks you through choosing a workspace and a folder, as on first install.
 - **Pause Syncing** and **Resume Syncing** pause or resume every folder at once.
 - **Sign Out** stops every folder the app set up from syncing, revokes their keys and signs the app's window out. Your files stay exactly where they are. Folders you connected with the [CLI](/docs/desktop/sync-with-the-cli) aren't touched.

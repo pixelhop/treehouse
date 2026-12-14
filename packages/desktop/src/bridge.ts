@@ -1,9 +1,9 @@
 // The contract between the workspace window's preload and the main process.
 //
-// This window renders the bundled workspace UI and, for sign-in and onboarding,
-// the REMOTE web app. Either way it shows untrusted workspace content, so a
-// bridge here is the one place the shell hands the page any capability at all.
-// Two rules keep that affordable:
+// This window renders the bundled workspace UI and, now and then, a page of the
+// REMOTE web app (`/plans`, an invite, a share reached by a link). Either way it
+// shows untrusted workspace content, so a bridge here is the one place the shell
+// hands the page any capability at all. Two rules keep that affordable:
 //
 //  1. **Read and request, never perform.** The page can ask what is synced, and
 //     ask for an action. Every action is then carried out by main-process code
@@ -18,7 +18,8 @@
 // unit-testable, and so the preload and the main process cannot drift apart on
 // what a message looks like.
 
-import { BUNDLE_ORIGIN } from "./bundle-urls";
+import type { KeyLimits, OnboardingBridge } from "shared/desktopOnboarding";
+import { BUNDLE_ORIGIN, bundleOrigin } from "./bundle-urls";
 
 /** Every channel the bridge exposes. Anything not here is not reachable. */
 export const BRIDGE_CHANNELS = {
@@ -50,9 +51,71 @@ export interface TreehouseBridge {
   connectFolder(workspaceId: string): Promise<void>;
   changeFolder(workspaceId: string): Promise<void>;
   revealFolder(workspaceId: string): Promise<void>;
+  /** The set-up flow. Present on the bundled UI only (`mayExposeOnboarding`). */
+  readonly onboarding?: OnboardingBridge;
 }
 
-export const BRIDGE_VERSION = 1;
+/**
+ * The set-up flow's channels, for the bundled UI's `/setup` screen only. Main
+ * runs the flow and publishes what to show; the screen may read it and make two
+ * requests, each of which only answers a question the flow is already asking.
+ */
+export const ONBOARDING_CHANNELS = {
+  /** Read: what the set-up screen should show now. */
+  getState: "treehouse:onboarding-get-state",
+  /** Main to page: the view changed. */
+  changed: "treehouse:onboarding-changed",
+  /** Request: this is the workspace to set up. */
+  chooseWorkspace: "treehouse:onboarding-choose-workspace",
+  /** Request: go ahead and connect the folder, with these limits. */
+  confirmSync: "treehouse:onboarding-confirm-sync",
+} as const;
+
+/** Version 2 added the `onboarding` namespace, on the bundled UI only. */
+export const BRIDGE_VERSION = 2;
+
+/** The longest folder path a key limit may name. Generous; the server checks it. */
+const MAX_LIMIT_FOLDER_LENGTH = 1024;
+
+/**
+ * Read the limits a confirm request carries, or null when they are not shaped
+ * like limits. Only the shape is checked here; whether the folder exists and is
+ * a valid path is the server's question, and it answers 400 when not.
+ */
+export function parseKeyLimits(value: unknown): KeyLimits | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { access, folder } = value as Record<string, unknown>;
+  if (access !== "read" && access !== "write") return null;
+  if (typeof folder !== "string" || folder.length > MAX_LIMIT_FOLDER_LENGTH) return null;
+  if (
+    Array.from(folder).some((ch) => {
+      const cp = ch.codePointAt(0) ?? 0;
+      return cp < 0x20 || cp === 0x7f;
+    })
+  ) {
+    return null;
+  }
+  return { access, folder };
+}
+
+/**
+ * Whether a set-up request came from where the set-up screen runs: the top frame
+ * of the workspace window, on the bundled UI. The preload only exposes the
+ * namespace there, and main checks again, because a frame that reaches the IPC
+ * some other way must not be able to answer the flow's questions.
+ */
+export function isOnboardingSender(sender: {
+  fromWorkspaceWindow: boolean;
+  isTopFrame: boolean;
+  frameUrl: string;
+}): boolean {
+  return sender.fromWorkspaceWindow && sender.isTopFrame && bundleOrigin(sender.frameUrl) !== null;
+}
+
+/** Whether the set-up namespace may be exposed to a page on this origin. */
+export function mayExposeOnboarding(pageOrigin: string): boolean {
+  return pageOrigin === BUNDLE_ORIGIN;
+}
 
 /**
  * Workspace ids arrive from the PAGE, which is remote content. Bound and shape
@@ -105,8 +168,9 @@ export function appOriginFromArgv(argv: readonly string[]): string | null {
  *
  * A preload attaches to the webContents, not to a URL, so it runs again on every
  * navigation the allow-list permits — including to the API origin. Two origins
- * render our UI: the bundled workspace UI, and the web app, whose onboarding
- * pages still list the folders this Mac syncs. Only they get the bridge; an API
+ * render our UI: the bundled workspace UI, and the web app, whose pages still
+ * list the folders this Mac syncs (and whose set-up pages older versions of this
+ * app still load). Only they get the bridge; an API
  * error page or a JSON response should never carry one.
  *
  * `pageOrigin` is `window.location.origin`, which Chromium reports correctly for

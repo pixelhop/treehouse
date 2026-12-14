@@ -34,7 +34,7 @@ export interface RouteContext {
 
 /** Workspace ids are opaque, server-issued strings. A deep link is untrusted input
  * (any web page can fire one), so cap what the router will carry into a flow — the
- * same bound `parseWorkspaceSentinel` puts on the other untrusted id channel. */
+ * same bound the set-up screen's workspace choice is held to (`isValidWorkspaceId`). */
 const MAX_WORKSPACE_ID_LENGTH = 128;
 
 /** Could this plausibly be a workspace id? Non-empty, bounded, and free of spaces

@@ -5,7 +5,7 @@ import { app, dialog, nativeImage } from "electron";
 import { installAppLog } from "./app-log";
 import { installBundleServer, registerBundleScheme } from "./bundle-server";
 import { bundleWorkspaceUrl } from "./bundle-urls";
-import { installE2EDialogs } from "./e2e";
+import { installE2EDialogs, installE2ETray } from "./e2e";
 import { registerBridgeHandlers } from "./bridge-handlers";
 import { startDaemonOwnershipMonitor } from "./daemon";
 import { routeDeepLink } from "./deep-link";
@@ -19,14 +19,16 @@ import {
   startOnboarding,
 } from "./onboarding/run";
 import { loadOnboarding, trustedOrigins } from "./onboarding/state";
-import { createTray, refresh as refreshTray } from "./tray";
+import { clickTrayItem, createTray, refresh as refreshTray, trayMenuEntries } from "./tray";
 import { SHELL_VERSION } from "./security";
 import { isQuittingForUpdate, startAutoUpdate } from "./updater";
+import { registerOnboardingHandlers } from "./onboarding/screen";
+import { installSessionWatcher } from "./session-watch";
 import {
+  getWorkspaceOrigins,
   getWorkspaceWindow,
   loadInWorkspaceWindow,
   setBundleHandoffGate,
-  setWorkspaceSentinelHandler,
 } from "./windows";
 import { shutdownAnalytics } from "./analytics";
 
@@ -112,8 +114,8 @@ async function resolveOrigins(preferred?: string): Promise<TrustedOrigins | null
  */
 async function openWorkspace(workspaceId?: string, appOrigin?: string): Promise<void> {
   const existing = getWorkspaceWindow();
-  // Mid-setup the window IS the setup (a folder step, an approval page). Navigating
-  // it to a workspace would strand that flow, so just bring it forward.
+  // Mid-setup the window IS the setup screen. Navigating it to a workspace
+  // would strand that flow, so just bring it forward.
   if (existing && (!workspaceId || isOnboarding())) {
     if (existing.isMinimized()) existing.restore();
     existing.show();
@@ -128,21 +130,29 @@ async function openWorkspace(workspaceId?: string, appOrigin?: string): Promise<
   win.focus();
 }
 
+/** The server to set a folder up against: the one the workspace window shows,
+ * else the first this Mac trusts. Picking `trustedOrigins()[0]` unconditionally
+ * resolved the workspace against whichever server happened to be listed first,
+ * the wrong one as soon as a self-hosted instance added a second. */
+function setupOrigin(): string {
+  return getWorkspaceOrigins()?.app ?? trustedOrigins()[0] ?? DEFAULT_APP_ORIGIN;
+}
+
 /**
  * Connect a folder for a workspace the user picked in the normal workspace UI.
  * Enters the SAME spine as first-run: the workspace step resolves the name from
  * the id (no re-picking), then the folder step asks where it should live.
  *
- * Refused while a flow is already running — that flow's own listener owns the
- * navigation, and superseding it here would abandon work the user is mid-way
- * through. But refusing SILENTLY is its own bug: the bridge awaits this call and
+ * Refused while a flow is already running and still needs the person:
+ * superseding it here would abandon work they are mid-way through. But refusing
+ * SILENTLY is its own bug: the bridge awaits this call and
  * refreshes on resolution, so the page found no new folder and said nothing. The
  * user clicked "connect a folder" and, as far as they could tell, nothing
  * happened. Surfacing the running flow's window instead answers the only question
  * they have — where did my click go — and points them at the work they still have
  * to finish before a second folder can be started.
  */
-async function connectFolderFor(workspaceId: string, origin?: string): Promise<void> {
+async function connectFolderFor(workspaceId: string): Promise<void> {
   if (isOnboarding() && !(await awaitFinishingFlow())) {
     // Onboarding drives the workspace window, so raising that window IS showing the
     // user where their click went. Deliberately not a dialog: the running flow is
@@ -156,14 +166,10 @@ async function connectFolderFor(workspaceId: string, origin?: string): Promise<v
     }
     return;
   }
-  // Prefer the origin the request actually came from — the window that emitted the
-  // sentinel, or the workspace window the page is running in. Falling back to
-  // `trustedOrigins()[0]` unconditionally resolves the workspace against whichever
-  // server happens to be listed first, which is the wrong one as soon as a
-  // self-hosted instance adds a second.
-  const appOrigin = origin ?? trustedOrigins()[0] ?? DEFAULT_APP_ORIGIN;
+  // The request came from the page in the workspace window, so the workspace is
+  // on the server that window shows.
   try {
-    await startOnboarding({ appOrigin, workspaceId });
+    await startOnboarding({ appOrigin: setupOrigin(), workspaceId });
   } catch (err: unknown) {
     console.error("[main] connect folder failed:", err);
     void dialog.showMessageBox({
@@ -195,12 +201,11 @@ function startTray(): void {
         },
       );
     },
-    // "Add a Folder…": re-enter the onboarding spine against the origin this Mac
-    // is already signed in to (falling back to the hosted default), so connecting
-    // a second folder is the same flow as the first rather than a separate one.
+    // "Add a Folder…": re-enter the onboarding spine against the server this Mac
+    // is signed in to, so connecting a second folder is the same flow as the
+    // first rather than a separate one.
     addFolder: () => {
-      const appOrigin = trustedOrigins()[0] ?? DEFAULT_APP_ORIGIN;
-      void startOnboarding({ appOrigin }).catch((err: unknown) => {
+      void startOnboarding({ appOrigin: setupOrigin() }).catch((err: unknown) => {
         console.error("[main] add folder failed:", err);
         void dialog.showMessageBox({
           type: "error",
@@ -265,13 +270,16 @@ async function bootstrap(): Promise<void> {
   // Before any window loads: the workspace window shows the bundled UI.
   installBundleServer();
   setBundleHandoffGate(() => !isOnboarding());
-  setWorkspaceSentinelHandler(connectFolderFor);
-  // The page's read-and-request bridge. Registered once, before any window opens.
+  installSessionWatcher();
+  // The page's read-and-request bridge, and the set-up screen's. Registered once,
+  // before any window opens.
   registerBridgeHandlers({
     connectFolder: connectFolderFor,
     refresh: refreshTray,
   });
+  registerOnboardingHandlers();
   startTray();
+  installE2ETray({ entries: trayMenuEntries, click: clickTrayItem });
 
   // Own the shared daemon binary at the stable path: install/upgrade it (signature
   // verified), point launchd there, and repair plist drift an older CLI introduces —
@@ -296,10 +304,12 @@ async function bootstrap(): Promise<void> {
 
   // 1) An interrupted onboarding takes priority — resume to the right screen. If it
   //    ended in an (abandoned) error — e.g. a declined trust for a hostile origin —
-  //    the record was cleared; fall through to the normal entry.
+  //    the record was cleared; fall through to the normal entry. A flow the person
+  //    stopped does not fall through: they closed the window, and opening the
+  //    workspace would put it straight back.
   if (loadOnboarding()) {
-    const step = await resumeOnboarding();
-    if (step !== "error") return;
+    const end = await resumeOnboarding();
+    if (end !== "error") return;
   }
 
   // 2) Returning user with linked folders — open the workspace window signed in.

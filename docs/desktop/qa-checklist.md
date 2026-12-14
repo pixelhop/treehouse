@@ -167,7 +167,8 @@ Exactly **one healthy daemon** must survive every combination.
 - ☐ Icon tracks a live session through **transfer → idle/synced**.
 - ☐ Network drop → error/waiting; restore → back to synced with no user action (AE4).
 - ☐ Revoke the workspace key server-side → folder goes **auth-lost** (not endless
-  syncing); the **re-authenticate** action re-enters the grant step.
+  syncing); the **re-authenticate** action shows **Ready to sync** for that folder, or the
+  app's sign-in first when no one is signed in.
 - ☐ Kill the daemon → menubar shows **last-known** state from `state.json` + a "start
   sync" action, no crash.
 - ☐ **Quit (sync continues)** closes the UI but leaves the daemon running; **Pause
@@ -192,9 +193,10 @@ Exactly **one healthy daemon** must survive every combination.
 
 ## 10. The onboarding spine — workspace → folder → connect **[HW]**
 
-The step logic is unit-tested; the Electron glue around it is not. The workspace step
-is a REMOTE web page driven by the shell, and the folder step is a native dialog, so
-everything below only exists once both halves are running together.
+The step logic is unit-tested and the e2e harness drives the rest unpackaged. Every
+screen is the app's own `/setup` page, shown from the step the main process publishes;
+the folder step and every error, Retry and cancel are native dialogs. The items below
+need a packaged build or a person looking.
 
 **Workspace step**
 
@@ -205,11 +207,14 @@ everything below only exists once both halves are running together.
   empty list.
 - ☐ Invite / deep-link path: the step does **not** ask which workspace — it resolves the
   name for the one already chosen and moves on.
-- ☐ Picking a workspace the account **cannot access** (e.g. a hand-edited sentinel URL)
-  fails with an access error and creates **no folder**. The id off the sentinel is a
-  hint, not proof — this verifies the re-resolution actually gates it.
+- ☐ Picking a workspace the account **cannot access** (e.g. a `treehouse://open` link
+  for someone else's workspace) fails with "You don't have access to that workspace yet"
+  and creates **no folder**. The page's choice is a hint, not proof: main checks it with
+  the API before using it.
 - ☐ Closing the window mid-step, or a superseding deep link, aborts cleanly — no orphan
-  folder, no wedged flow.
+  folder, no wedged flow. Closing it at sign-in, the workspace choice or **Ready to
+  sync** ends setup quietly and the window stays closed; quitting instead resumes at that
+  step on the next launch.
 
 **Folder step**
 
@@ -246,8 +251,14 @@ everything below only exists once both halves are running together.
 
 **End to end**
 
-- ☐ Time a create-path run: workspace → folder → approve → syncing, **under three
+- ☐ Time a create-path run: workspace → folder → **Ready to sync** → done, **under three
   minutes** unassisted, by someone who didn't build it.
+- ☐ **Against the deployed server.** A packaged build completes setup against
+  production: the key appears in the workspace's API keys as "Treehouse Desktop", with
+  the limits chosen on **Ready to sync**.
+- ☐ When setup needs a decision while the window is behind another app (a Retry dialog,
+  the folder picker after a deep link), the window **comes to the front** and the dialog
+  is a sheet on it.
 - ☐ Relaunch mid-flow at each step and confirm it resumes to the same step — including
   after the workspace step but before the folder exists.
 
@@ -277,7 +288,8 @@ losing before it is done on a real one.
   guard is what makes a half-moved tree safe from delete-propagation; verify it held.
 - ☐ "Stop Syncing This Folder…" confirms first; files remain on disk **and** in the
   workspace.
-- ☐ "Add a Folder…" re-enters onboarding, including from a zero-folder menu.
+- ☐ "Add a Folder…" re-enters onboarding on the app's `/setup` screen, including from a
+  zero-folder menu.
 
 ## 12. App icon + identity **[HW]**
 

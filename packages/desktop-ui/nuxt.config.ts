@@ -3,10 +3,10 @@
 // `treehouse-app://app` and forwards `/api` to the real server through its main
 // process (packages/desktop/src/bundle-server.ts).
 //
-// Sign-in, onboarding and every other page the layer does not have are still the
-// web app's, loaded in the same window. This app only adds what being bundled
-// needs: the platform (plugins/platform.client.ts), a landing route and a route
-// that hands anything else to the web app.
+// This app adds what being bundled needs: the platform
+// (plugins/platform.client.ts), its own sign-in, sign-up and forgot-password
+// pages, the set-up screen the main process drives (`/setup`), a landing route,
+// and a route that hands anything else to the web app, loaded in the same window.
 
 /** The bundle's own origin. `apiUrl` points here, and the main process forwards
  * `/api/*` from it. Mirrors BUNDLE_ORIGIN in packages/desktop/src/bundle-urls.ts. */

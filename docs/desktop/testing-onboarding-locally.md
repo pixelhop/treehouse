@@ -13,10 +13,10 @@ How to run the desktop app against a local stack and walk the whole flow. Every
 command here was run and verified on 2026-07-30; the two IP-address details in
 step 2 are not cosmetic and the flow fails without them.
 
-**Why not just point it at production?** The shell loads `/connect/workspace`,
-which only exists on this branch. Against prod it 404s and the workspace step
-waits out its five-minute timeout. The desktop app and the web app have to deploy
-together.
+**Why a local stack?** To test the app against the API on your branch. Setting the
+app up runs in the app's own `/setup` screen and calls only API routes production
+already has (sign-in, `get-session`, the workspace list, `POST /api/keys`), so the
+app no longer needs a web deploy to match it.
 
 ---
 
@@ -92,15 +92,19 @@ the Electron binary.
 
 ## 4. Walk the flow
 
-1. **Sign in** (or sign up — a new account auto-provisions a personal org and a
-   Default workspace).
+Every screen below is the bundle's `/setup` page: the address stays
+`treehouse-app://app/setup` throughout.
+
+1. **Sign in** (or sign up). With email verification on, sign-up shows "check your
+   email"; open the link in a browser, then sign in.
 2. **Workspace step** — pick one or create one. Workspaces already synced on this
    Mac appear marked and unpickable.
 3. **Folder step** — a native dialog, defaulted to `~/Treehouse/<workspace name>`.
    Confirm it is named after the _real_ workspace, never `Workspace`.
-4. **Approve** the device grant.
-5. **Syncing** — the workspace window opens signed in, on the bundled UI:
-   `location.origin` is `treehouse-app://app`.
+4. **Ready to sync** — optionally limit the device to read-only or one folder, then
+   confirm. The app mints a key named "Treehouse Desktop", which shows in the
+   workspace's API keys.
+5. **Done** — "Open the workspace" opens it on the bundled UI, signed in.
 
 Then exercise the menubar: the folder's path, Change Location, Stop Syncing, and
 Add a Folder.
@@ -111,6 +115,7 @@ Add a Folder.
 tail -f "$TREEHOUSE_HOME/onboarding-journal.log"   # step transitions + failures
 cat "$TREEHOUSE_HOME/onboarding.json"              # resume record (cleared at the end)
 cat "$TREEHOUSE_HOME/links.json"                   # what the daemon supervises
+grep '\[onboarding\]' "$TREEHOUSE_HOME/logs/app.log"  # the app's own log lines
 ```
 
 The journal is the thing to reach for when a run dies: it records the step,

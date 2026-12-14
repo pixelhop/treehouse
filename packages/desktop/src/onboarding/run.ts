@@ -2,11 +2,11 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { loadConfig } from "cli/src/config";
 import { type Link, loadLinks } from "cli/src/links-store";
-import { dialog, session } from "electron";
+import { dialog } from "electron";
 import { readFolderConfig } from "../folder-config";
 import { DEFAULT_APP_ORIGIN } from "../origins";
-import { WORKSPACE_PARTITION } from "../security";
-import { loadInWorkspaceWindow } from "../windows";
+import { isSignedIn } from "../session-watch";
+import { getWorkspaceWindow } from "../windows";
 import { bundleWorkspaceUrl } from "../bundle-urls";
 import { createOnboardingEffects } from "./effects";
 import { track } from "../analytics";
@@ -18,6 +18,7 @@ import {
   type OnboardingState,
   type Step,
 } from "./machine";
+import { beginFlow, endFlow, isAwaitingPerson, showProblem, showStep } from "./screen";
 import {
   clearOnboarding,
   computeFacts,
@@ -73,22 +74,21 @@ export function isOnboarding(): boolean {
 }
 
 /**
- * If the running flow is only FINISHING — the grant is done and it is registering
- * the folder — wait for it and return true. Returns false for a flow that still
- * needs the user (sign-in, a choice, a folder, an approval).
+ * If the running flow is only FINISHING — the key is being minted or the folder
+ * registered — wait for it and return true. Returns false for a flow that still
+ * needs the user (sign-in, a choice, a folder, the go-ahead).
  *
- * The approval page shows success as soon as its own approve call returns, which
- * is a beat before the shell's poll notices and registers the link. The page then
- * offers the account's other workspaces; a click in that beat used to be refused
- * as "a flow is already running", so the first "Sync" press appeared to do nothing.
+ * A request to sync another workspace can arrive in the beat between the done
+ * screen appearing and the flow ending; refusing it then as "a flow is already
+ * running" made the first "Sync" press appear to do nothing.
  */
 export async function awaitFinishingFlow(): Promise<boolean> {
   const driver = activeDriver;
   if (!driver) return true;
   if (!["grant", "starting", "syncing"].includes(driver.state.step)) return false;
+  // The grant step waits for the person's go-ahead before it mints.
+  if (isAwaitingPerson(driver)) return false;
   await activeRun?.catch(() => {});
-  // The grant step can still need the user (approval not yet given) — only treat
-  // it as finishing if it actually ended.
   return activeDriver === null;
 }
 
@@ -121,19 +121,6 @@ async function cancelActive(): Promise<void> {
   activeRun = null;
 }
 
-/** Whether the partition already carries a better-auth session for an origin. */
-async function isSignedIn(apiOrigin?: string): Promise<boolean> {
-  if (!apiOrigin) return false;
-  try {
-    const cookies = await session
-      .fromPartition(WORKSPACE_PARTITION)
-      .cookies.get({ url: apiOrigin });
-    return cookies.some((c) => c.name.includes("session_token") && c.value.length > 0);
-  } catch {
-    return false;
-  }
-}
-
 /** Mirror the machine's live context into the resume record after each step. */
 function persistProgress(state: OnboardingState): void {
   const c = state.ctx;
@@ -156,7 +143,7 @@ function persistProgress(state: OnboardingState): void {
  * workspaceName. Merge only when the entry targets the SAME flow; otherwise start
  * from a clean record.
  */
-export function startOnboarding(entry: PersistedOnboarding): Promise<Step> {
+export function startOnboarding(entry: PersistedOnboarding): Promise<FlowEnd> {
   // The queue covers only cancel-and-install. The run itself — which can sit on an
   // open sign-in or workspace step for as long as the user likes — is awaited
   // OUTSIDE it; holding the queue for the whole flow meant a superseding link
@@ -165,10 +152,16 @@ export function startOnboarding(entry: PersistedOnboarding): Promise<Step> {
   return serialized(() => startOnboardingInner(entry)).then((r) => r.done);
 }
 
+/** How a flow ended: the step it stopped on, or "stopped" when the person
+ * stopped it (closed the window, cancelled the folder picker, dismissed Retry
+ * after a cancel). A stopped flow must not be followed by opening a window: the
+ * person has just closed one. */
+export type FlowEnd = Step | "stopped";
+
 /** An installed flow: the queue releases once this resolves; `done` settles when
  * the flow itself ends. */
 interface Installed {
-  done: Promise<Step>;
+  done: Promise<FlowEnd>;
 }
 
 async function startOnboardingInner(entry: PersistedOnboarding): Promise<Installed> {
@@ -184,7 +177,7 @@ async function startOnboardingInner(entry: PersistedOnboarding): Promise<Install
 }
 
 /** Resume onboarding from the persisted record, landing on the right step. */
-export function resumeOnboarding(): Promise<Step> {
+export function resumeOnboarding(): Promise<FlowEnd> {
   return serialized(() => resumeOnboardingInner()).then((r) => r.done);
 }
 
@@ -193,6 +186,8 @@ async function resumeOnboardingInner(): Promise<Installed> {
   if (!persisted) return { done: Promise.resolve("syncing") }; // nothing to resume
 
   const facts = computeFacts(persisted, {
+    // Asked of the API. "Could not tell" counts as signed out here: the sign-in
+    // step asks again, and offers Retry when the server can't be reached.
     signedIn: await isSignedIn(persisted.apiOrigin),
     trusted: trustedOrigins(),
     folderExists: (r) => existsSync(r),
@@ -211,108 +206,169 @@ async function resumeOnboardingInner(): Promise<Installed> {
   // app never dispatches a transition, and "started at grant, nothing after" is
   // still a far better trail than silence.
   journal.record("start", start);
+  const launched = launch(start, persistProgress);
+  return { done: finishFlow(launched, persisted) };
+}
+
+/** A flow that has started: its identity on the set-up screen, its driver, and
+ * the driver's first run. */
+interface Launched {
+  flow: object;
+  driver: OnboardingDriver;
+  run: Promise<Step>;
+}
+
+/** Start a flow at `start` as the active one, shown on the set-up screen. Every
+ * transition is journalled and shown, and passed to `onStep` too. */
+function launch(start: OnboardingState, onStep: (state: OnboardingState) => void): Launched {
+  // The flow's identity on the set-up screen, made before the driver so its
+  // effects can carry it.
+  const flow = {};
   const driver = new OnboardingDriver(start, {
-    ...createOnboardingEffects(),
+    ...createOnboardingEffects(flow),
     onTransition: (state) => {
-      persistProgress(state);
+      onStep(state);
       journal.record("step", state);
+      showStep(flow, state);
     },
   });
+  beginFlow(flow, start);
   activeDriver = driver;
   const run = driver.run();
   activeRun = run;
-  return { done: finishFlow(driver, run, persisted) };
+  return { flow, driver, run };
 }
 
-/** Everything after the driver's first run settles: retries, outcome, cleanup. */
-async function finishFlow(
-  driver: OnboardingDriver,
-  run: Promise<Step>,
-  persisted: PersistedOnboarding,
-): Promise<Step> {
-  let step = await run;
-
-  // A superseding flow cancelled this driver — it now owns the record; leave quietly.
-  if (driver.cancelled) {
-    journal.record("outcome", driver.state, "superseded by another flow");
-    if (activeDriver === driver) {
-      activeDriver = null;
-      activeRun = null;
-    }
-    return step;
-  }
-
-  // Error handling: a declined/failed TRUST (recoverTo "trust") is an explicit
-  // abandonment — clear the (possibly attacker-supplied) record so it never hijacks
-  // the next launch. Any other error offers a native Retry.
-  while (step === "error") {
-    if (driver.state.ctx.recoverTo === "trust") break; // abandon → cleared below
-    if (driver.state.ctx.cancelledByUser) break; // they said "not now" — no Retry nag
-    const retry = await promptRetry(driver.state.ctx.error);
-    // The Retry dialog can sit open while a deep link supersedes this flow. By
-    // the time it closes the resume record belongs to the NEW flow: retrying
-    // would persist this flow's context over it, and Cancel would clear it.
-    if (driver.cancelled) {
-      journal.record("outcome", driver.state, "superseded by another flow");
-      if (activeDriver === driver) {
-        activeDriver = null;
-        activeRun = null;
-      }
-      return step;
-    }
-    if (!retry) break;
-    driver.dispatch({ type: "retry" });
-    // Track the re-run too, so a supersede that arrives during it awaits it.
-    const rerun = driver.run();
-    if (activeDriver === driver) activeRun = rerun;
-    step = await rerun;
-    if (driver.cancelled) {
-      journal.record("outcome", driver.state, "superseded by another flow");
-      if (activeDriver === driver) {
-        activeDriver = null;
-        activeRun = null;
-      }
-      return step;
-    }
-  }
-
-  if (step === "syncing") {
-    journal.record("outcome", driver.state, "completed");
-    rememberTrustedOrigin(persisted.appOrigin);
-    clearOnboarding();
-  } else if (step === "error") {
-    // Abandoned (declined trust or the user dismissed Retry): don't let the record
-    // re-drive onboarding on every launch — clear it so bootstrap falls through.
-    // The journal outlives that clear — it is the ONLY thing that does.
-    const byUser = driver.state.ctx.cancelledByUser === true;
-    journal.record(
-      "outcome",
-      driver.state,
-      byUser
-        ? "cancelled by the user — resume record cleared"
-        : "abandoned — resume record cleared",
-    );
-    clearOnboarding();
-    // A cancelled folder pick leaves the window on the "where should it live?"
-    // step. Take them to the workspace they were setting up — signed in, usable,
-    // and one "Sync a folder" click from trying again.
-    if (byUser) leaveForWorkspace(driver.state.ctx);
-  }
+/** Release the active-flow slot, unless a newer flow already holds it. */
+function release(driver: OnboardingDriver): void {
   if (activeDriver === driver) {
     activeDriver = null;
     activeRun = null;
   }
+}
+
+/**
+ * Wait for a flow's run, then offer Retry on every error until it finishes, the
+ * person cancels, or another flow supersedes it. Returns the final step, or null
+ * when the flow was superseded (the journal says so; the caller only releases).
+ *
+ * A declined or failed TRUST (recoverTo "trust") is an explicit abandonment, and
+ * a cancel by the person is a "not now"; neither gets a Retry.
+ */
+async function settle({ flow, driver, run }: Launched): Promise<Step | null> {
+  const wantsRetry = (step: Step | null): boolean =>
+    step === "error" && offersRetry(driver.state.ctx);
+  let step: Step | null = await run;
+  if (wasSuperseded(driver)) return null;
+  while (wantsRetry(step)) {
+    const next = await retryOnce(flow, driver);
+    if (next === "declined") return step;
+    step = next;
+  }
   return step;
 }
 
-/** Move the window off an abandoned onboarding step onto the workspace itself,
- * in the bundled UI. */
+/** Whether a failed step gets a Retry: not a declined trust, not a cancel. */
+function offersRetry(ctx: OnboardingContext): boolean {
+  return ctx.recoverTo !== "trust" && ctx.cancelledByUser !== true;
+}
+
+/** Whether another flow replaced this one; the journal says so when it did. */
+function wasSuperseded(driver: OnboardingDriver): boolean {
+  if (!driver.cancelled) return false;
+  journal.record("outcome", driver.state, "superseded by another flow");
+  return true;
+}
+
+/**
+ * Offer Retry for the failed step once. "declined" when the person chose
+ * Cancel, null when another flow superseded this one meanwhile, otherwise the
+ * step the re-run ended on.
+ */
+async function retryOnce(
+  flow: object,
+  driver: OnboardingDriver,
+): Promise<Step | "declined" | null> {
+  showProblem(flow, true);
+  const retry = await promptRetry(driver.state.ctx.error);
+  showProblem(flow, false);
+  // The Retry dialog can sit open while a deep link supersedes this flow. By the
+  // time it closes the resume record belongs to the NEW flow: retrying would
+  // persist this flow's context over it, and Cancel would clear it.
+  if (wasSuperseded(driver)) return null;
+  if (!retry) return "declined";
+  driver.dispatch({ type: "retry" });
+  const step = await trackRerun(driver, driver.run());
+  return wasSuperseded(driver) ? null : step;
+}
+
+/** Make a re-run the active run while its flow is the active one, so a
+ * supersede that arrives during it awaits it. */
+function trackRerun(driver: OnboardingDriver, rerun: Promise<Step>): Promise<Step> {
+  if (activeDriver === driver) activeRun = rerun;
+  return rerun;
+}
+
+/** Everything after the driver's first run settles: retries, outcome, cleanup. */
+async function finishFlow(launched: Launched, persisted: PersistedOnboarding): Promise<FlowEnd> {
+  const step = await settle(launched);
+  const { flow, driver } = launched;
+  const end = step === null ? driver.state.step : closeFlow(flow, driver, step, persisted);
+  release(driver);
+  return end;
+}
+
+/** Record how a first-run flow ended and clear what it leaves behind. */
+function closeFlow(
+  flow: object,
+  driver: OnboardingDriver,
+  step: Step,
+  persisted: PersistedOnboarding,
+): FlowEnd {
+  if (step === "syncing") {
+    journal.record("outcome", driver.state, "completed");
+    rememberTrustedOrigin(persisted.appOrigin);
+    clearOnboarding();
+    endFlow(flow, "completed");
+    return step;
+  }
+  if (step !== "error") {
+    endFlow(flow);
+    return step;
+  }
+  return abandon(flow, driver);
+}
+
+/**
+ * Close a flow that ended in an error nobody retried (declined trust, Cancel on
+ * Retry, or a cancel by the person). The record is cleared so it doesn't
+ * re-drive onboarding on every launch; the journal outlives that clear, and is
+ * the ONLY thing that does.
+ */
+function abandon(flow: object, driver: OnboardingDriver): FlowEnd {
+  const byUser = driver.state.ctx.cancelledByUser === true;
+  journal.record(
+    "outcome",
+    driver.state,
+    byUser ? "cancelled by the user — resume record cleared" : "abandoned — resume record cleared",
+  );
+  clearOnboarding();
+  endFlow(flow);
+  if (!byUser) return "error";
+  // A cancelled step leaves the window on the set-up screen. Take them to the
+  // workspace they were setting up: signed in, usable, and one "Sync a folder"
+  // click from trying again.
+  leaveForWorkspace(driver.state.ctx);
+  return "stopped";
+}
+
+/** Move the window off an abandoned set-up screen onto the workspace itself, in
+ * the bundled UI. Never reopens a window the person closed: closing it was how
+ * they stopped. */
 function leaveForWorkspace(ctx: OnboardingContext): void {
-  if (!ctx.apiOrigin) return;
-  loadInWorkspaceWindow(bundleWorkspaceUrl(ctx.workspaceId), {
-    app: ctx.appOrigin,
-    api: ctx.apiOrigin,
-  });
+  const win = getWorkspaceWindow();
+  if (!win) return;
+  void win.loadURL(bundleWorkspaceUrl(ctx.workspaceId));
 }
 
 /** Native Retry/Cancel dialog for a failed onboarding step. Returns true on Retry. */
@@ -330,19 +386,23 @@ async function promptRetry(message?: string): Promise<boolean> {
 }
 
 /**
- * Re-run just the device grant for an auth-lost folder (menubar "Re-authenticate").
- * The folder + link already exist; only the key was revoked, so this starts at the
- * grant step with `forceGrant` (bypassing the config-present short-circuit), mints
- * a fresh key into the folder, and re-registers it. The approval page handles
- * web sign-in in the webview if the session also lapsed.
+ * Re-run just the grant for an auth-lost folder (menubar "Re-authenticate"). The
+ * folder + link already exist; only the key was revoked, so this mints a fresh key
+ * into the folder with `forceGrant` (bypassing the config-present short-circuit)
+ * and re-registers it. With a live session it starts at the grant; without one it
+ * starts at sign-in, and the workspace and folder steps fall straight through.
+ *
+ * Whoever signs in is who the key is minted for. The mint is membership-checked,
+ * so an account without access to the folder's workspace is refused there and
+ * told so; it never gets a key for it.
  */
-export function reauthenticate(link: Pick<Link, "root" | "workspaceId">): Promise<Step> {
+export function reauthenticate(link: Pick<Link, "root" | "workspaceId">): Promise<FlowEnd> {
   return serialized(() => reauthenticateInner(link)).then((r) => r.done);
 }
 
 async function reauthenticateInner(link: Pick<Link, "root" | "workspaceId">): Promise<Installed> {
   // Fail fast on an unreadable config. Swallowing the error left apiOrigin
-  // undefined, so `origins()` yielded `api: ""` and the device grant ran against
+  // undefined, so `origins()` yielded `api: ""` and the grant ran against
   // an empty base — a confusing fetch failure several steps later instead of a
   // clear message here.
   let apiOrigin: string;
@@ -355,7 +415,7 @@ async function reauthenticateInner(link: Pick<Link, "root" | "workspaceId">): Pr
   }
   // Use the origin this folder was actually connected through (recorded on the
   // link at registration). Falling back to `trustedOrigins()[0]` is arbitrary —
-  // for a user with more than one connected server it loads the approval page on
+  // for a user with more than one connected server it signs in and mints on
   // the wrong instance. Links created before `appOrigin` existed have none, so the
   // old behaviour stays as the last resort.
   const recorded = loadLinks().find((l) => l.root === link.root)?.appOrigin;
@@ -371,37 +431,35 @@ async function reauthenticateInner(link: Pick<Link, "root" | "workspaceId">): Pr
   // Same supersede rule as startOnboarding: a menubar re-auth fired during an
   // onboarding flow must retire that driver, not run a second one beside it.
   await cancelActive();
-  const start: OnboardingState = { step: "grant", ctx };
+  const signedIn = await isSignedIn(apiOrigin);
+  const start: OnboardingState = { step: signedIn ? "grant" : "signin", ctx };
   journal.record("start", start, "re-authenticate");
-  const driver = new OnboardingDriver(start, {
-    ...createOnboardingEffects(),
-    onTransition: (state) => journal.record("step", state),
-  });
-  activeDriver = driver;
-  const run = driver.run();
-  activeRun = run;
-  return { done: finishReauth(driver, run) };
+  // No resume record: a re-auth interrupted by quitting is started again from
+  // the tray.
+  return { done: finishReauth(launch(start, () => {})) };
 }
 
-async function finishReauth(driver: OnboardingDriver, run: Promise<Step>): Promise<Step> {
-  const step = await run;
-  // Close the record, the same way `resumeOnboardingInner` does. Without this a
-  // re-auth showed a "start" entry and its transitions but never how it ended, so
-  // reading the journal you could not tell a successful re-grant from one the user
-  // abandoned or one a later flow superseded — which is precisely the question the
-  // journal exists to answer.
-  journal.record(
-    "outcome",
-    driver.state,
-    driver.cancelled
-      ? "superseded by another flow"
-      : step === "syncing"
-        ? "re-authenticated"
-        : `ended at ${step}`,
-  );
-  if (activeDriver === driver) {
-    activeDriver = null;
-    activeRun = null;
-  }
-  return step;
+async function finishReauth(launched: Launched): Promise<Step> {
+  // The same Retry handling as a first-run flow. A re-auth that failed used to
+  // end silently, which once the key is minted directly includes an expired
+  // session (a 401) and a lost connection.
+  const step = await settle(launched);
+  if (step !== null) closeReauth(launched.flow, launched.driver, step);
+  release(launched.driver);
+  return step ?? launched.driver.state.step;
+}
+
+/** Close the record of a re-auth, the same way `closeFlow` does for a first run:
+ * without it a re-auth showed a "start" entry and its transitions but never how
+ * it ended. */
+function closeReauth(flow: object, driver: OnboardingDriver, step: Step): void {
+  const byUser = driver.state.ctx.cancelledByUser === true;
+  journal.record("outcome", driver.state, reauthOutcome(step, byUser));
+  endFlow(flow, step === "syncing" ? "completed" : undefined);
+  if (step === "error" && byUser) leaveForWorkspace(driver.state.ctx);
+}
+
+function reauthOutcome(step: Step, byUser: boolean): string {
+  if (step === "syncing") return "re-authenticated";
+  return byUser ? "cancelled by the user" : `ended at ${step}`;
 }

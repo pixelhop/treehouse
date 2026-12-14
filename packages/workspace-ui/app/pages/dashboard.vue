@@ -86,6 +86,13 @@ const summary = computed(() => {
 // Both are web app pages (useWebApp): in the desktop app's bundled UI this link
 // leaves for the web app.
 const webApp = useWebApp();
+// Where the surface has its own folder set-up (the desktop app), the card starts
+// it rather than leaving for a web page.
+const startFolderSetup = usePlatform().startFolderSetup;
+function syncFolderHere() {
+  const id = ws.workspaceId.value;
+  if (id && startFolderSetup) startFolderSetup(id);
+}
 const connectHref = computed(() =>
   ws.workspaceId.value
     ? webApp.pageHref("/connect", { workspace: ws.workspaceId.value })
@@ -198,6 +205,14 @@ const connectHref = computed(() =>
             <IconCheck class="h-4 w-4" aria-hidden="true" />
             <span class="font-mono text-[13px]">{{ syncedFolderName }}</span>
           </span>
+          <button
+            v-else-if="startFolderSetup && ws.workspaceId.value"
+            type="button"
+            class="mt-3 inline-block text-sm font-medium text-accent transition hover:opacity-80"
+            @click="syncFolderHere"
+          >
+            Sync a folder →
+          </button>
           <NuxtLink
             v-else
             :to="connectHref"
