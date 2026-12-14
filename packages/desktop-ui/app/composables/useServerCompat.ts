@@ -17,16 +17,31 @@ import {
 const verdict = ref<CompatVerdict | null>(null);
 let firstAnswer: Promise<CompatVerdict | null> | null = null;
 /**
- * The route the latest navigation was heading to, finished or not. A late
- * answer can land while a navigation is still waiting on another middleware,
+ * The route a navigation still in flight is heading to, or null when none is.
+ * A late answer can land while a navigation is waiting on another middleware,
  * and the router's current route is then still the page being left: sending
- * the window from there would drop where the person was going.
+ * the window from there would drop where the person was going. It is cleared
+ * when that navigation ends, whichever way: one the person called off (an
+ * editor's "discard changes?" answered no) must not be where they are sent.
  */
 let heading: RouteFacts | null = null;
+let watchingNavigations = false;
+
+/** Forget where a navigation was heading once it has ended. */
+function forgetHeading(ended: RouteFacts) {
+  if (heading?.fullPath === ended.fullPath) heading = null;
+}
 
 export function useServerCompat() {
   const apiBase = useRuntimeConfig().public.apiUrl as string;
   const router = useRouter();
+  if (!watchingNavigations) {
+    watchingNavigations = true;
+    // `afterEach` runs for a navigation that finished and for one that was
+    // called off or replaced; `onError` for one a guard threw in.
+    router.afterEach((to) => forgetHeading(to));
+    router.onError((_error, to) => forgetHeading(to));
+  }
 
   function ask(): Promise<CompatVerdict | null> {
     return askServerCompat(fetch, apiBase).then(
