@@ -396,10 +396,11 @@ for the device grant, and watches for a navigation to `/connect/chosen?workspace
   comes. "Go back home" on that page leads into the web workspace, but the flow keeps
   waiting; closing the window is the way out of it. Nobody can set up a new folder
   this way.
-- **A workspace already chosen** (an invite or `treehouse://open` deep link,
-  re-authenticating a folder, or a sync offer in the workspace UI). The window behind
-  the native folder picker is the not-found page instead of "Where should … live?";
-  the picker itself still works. The approval is then the CLI's `/link`: the code to compare with
+- **A workspace already chosen** (an invite or `treehouse://open` deep link, or a sync
+  offer in the workspace UI). The window behind the native folder picker is the
+  not-found page instead of "Where should … live?"; the picker itself still works.
+  Re-authenticating a folder skips that step, since the folder exists, and starts at
+  the approval. The approval is then the CLI's `/link`: the code to compare with
   a terminal that does not exist, the workspace list from the session's active
   organisation (an invited workspace can be missing from it, and a lone other workspace
   is preselected instead), "Connect to …", and "Head back to your terminal". Approving
