@@ -422,12 +422,16 @@ const initial = computed(() => userName.value.charAt(0).toUpperCase());
 const FOOTER_ICON =
   "relative grid h-8 w-8 shrink-0 place-items-center rounded-md text-fg-subtle no-underline transition hover:bg-surface hover:text-fg";
 
+// Sign-in is a web app page; in the desktop app's bundled UI that is a different
+// origin (see useWebApp).
+const webApp = useWebApp();
+
 async function signOut() {
   menuOpen.value = false;
   await authClient.signOut();
   // Open tabs can name private files; the next person to sign in here must not inherit them.
   tabs.forget();
-  await navigateTo("/sign-in");
+  await webApp.goToPage("/sign-in");
 }
 
 // New file/folder/upload are created relative to the selected folder (or the

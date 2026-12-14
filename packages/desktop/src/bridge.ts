@@ -1,7 +1,9 @@
 // The contract between the workspace window's preload and the main process.
 //
-// This window renders a REMOTE web app, so a bridge here is the one place the
-// shell hands the page any capability at all. Two rules keep that affordable:
+// This window renders the bundled workspace UI and, for sign-in and onboarding,
+// the REMOTE web app. Either way it shows untrusted workspace content, so a
+// bridge here is the one place the shell hands the page any capability at all.
+// Two rules keep that affordable:
 //
 //  1. **Read and request, never perform.** The page can ask what is synced, and
 //     ask for an action. Every action is then carried out by main-process code
@@ -16,6 +18,8 @@
 // unit-testable, and so the preload and the main process cannot drift apart on
 // what a message looks like.
 
+import { BUNDLE_ORIGIN } from "./bundle-urls";
+
 /** Every channel the bridge exposes. Anything not here is not reachable. */
 export const BRIDGE_CHANNELS = {
   /** Read: what does this Mac sync, and where? */
@@ -27,8 +31,6 @@ export const BRIDGE_CHANNELS = {
   /** Request: reveal the folder in Finder. */
   revealFolder: "treehouse:reveal-folder",
 } as const;
-
-export type BridgeChannel = (typeof BRIDGE_CHANNELS)[keyof typeof BRIDGE_CHANNELS];
 
 /** What the page learns about one synced folder. Basename only — never a path. */
 export interface BridgeFolder {
@@ -90,7 +92,9 @@ export function appOriginFromArgv(argv: readonly string[]): string | null {
   if (!found) return null;
   const value = found.slice(APP_ORIGIN_ARG.length);
   try {
-    return new URL(value).origin;
+    const origin = new URL(value).origin;
+    // An opaque origin ("null") is not an origin anything can be compared to.
+    return origin === "null" ? null : origin;
   } catch {
     return null;
   }
@@ -100,13 +104,21 @@ export function appOriginFromArgv(argv: readonly string[]): string | null {
  * Whether the bridge may be exposed to a page on this origin.
  *
  * A preload attaches to the webContents, not to a URL, so it runs again on every
- * navigation the allow-list permits — including to the API origin. Only the APP
- * origin renders our UI, so only it gets the bridge; an API error page or a JSON
- * response should never carry one.
+ * navigation the allow-list permits — including to the API origin. Two origins
+ * render our UI: the bundled workspace UI, and the web app, whose onboarding
+ * pages still list the folders this Mac syncs. Only they get the bridge; an API
+ * error page or a JSON response should never carry one.
+ *
+ * `pageOrigin` is `window.location.origin`, which Chromium reports correctly for
+ * the bundle's registered scheme. It is compared as a string: `URL.origin` is
+ * "null" for that scheme, and "null" is also the origin of every sandboxed or
+ * opaque document, which must never qualify.
  */
 export function mayExposeBridge(pageOrigin: string, appOrigin: string): boolean {
+  if (pageOrigin === BUNDLE_ORIGIN) return true;
   try {
-    return new URL(pageOrigin).origin === new URL(appOrigin).origin;
+    const page = new URL(pageOrigin).origin;
+    return page !== "null" && page === new URL(appOrigin).origin;
   } catch {
     return false;
   }

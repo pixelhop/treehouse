@@ -39,6 +39,24 @@ describe("navigation allow-list", () => {
   it("rejects unparseable input", () => {
     expect(isAllowedNavigation("not a url", origins)).toBe(false);
   });
+
+  it("accepts the bundled UI, which the window moves to and from", () => {
+    expect(isAllowedNavigation("treehouse-app://app/w/abc", origins)).toBe(true);
+    expect(isAllowedNavigation("treehouse-app://app/", origins)).toBe(true);
+  });
+
+  it("rejects look-alikes of the bundle and every opaque URL", () => {
+    for (const url of [
+      "treehouse-app://app.evil/",
+      "treehouse-app://other/",
+      "data:text/html,<p>hi</p>",
+      "about:srcdoc",
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+    ]) {
+      expect(isAllowedNavigation(url, origins)).toBe(false);
+    }
+  });
 });
 
 describe("frame navigation allow-list", () => {
@@ -103,8 +121,21 @@ describe("permission policy", () => {
     }
   });
 
-  it("denies clipboard write to any origin but the app's", () => {
+  it("grants clipboard write to the bundled UI", () => {
+    expect(
+      isPermissionGranted("clipboard-sanitized-write", "treehouse-app://app/w/abc", origins),
+    ).toBe(true);
+    expect(isPermissionGranted("clipboard-read", "treehouse-app://app/", origins)).toBe(false);
+    expect(isPermissionGranted("media", "treehouse-app://app/", origins)).toBe(false);
+  });
+
+  it("denies clipboard write to any origin but the bundle's and the app's", () => {
     for (const url of [
+      // A sandboxed preview frame: its URL is about:srcdoc, its origin opaque.
+      "about:srcdoc",
+      "null",
+      "data:text/html,x",
+      "treehouse-app://app.evil/",
       "https://api.trytree.house/",
       "https://evil.example.com/",
       "http://app.trytree.house/",

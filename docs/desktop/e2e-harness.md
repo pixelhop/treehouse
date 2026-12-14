@@ -35,6 +35,16 @@ node scripts/desktop-e2e.mjs stack              # api :3110 + app :3100 on 127.0
 node scripts/desktop-e2e.mjs launch --fresh     # build + launch a brand-new install (CDP :9333)
 ```
 
+`launch` regenerates the bundled workspace UI (`packages/desktop-ui`) first when its
+sources, or the layer's, changed since the last build. The output is logged to
+`.e2e/ui-generate.log`. Once signed in, the window shows that UI at
+`treehouse-app://app`, and its `/api` calls are forwarded by the main process to the
+stack's API on :3110. Forwarding refusals are logged as `[bundle] refused …` in
+`.e2e/sandbox/th/logs/app.log`. Downloads land in the sandbox's `~/Downloads`.
+
+Another process may already hold port 9333 (an Android `adb` does on some machines). Set
+`E2E_CDP_PORT=9334` for `launch` and pass `--cdp 9334` to every `D` call.
+
 Then drive it:
 
 ```bash
@@ -151,6 +161,8 @@ touch .e2e/video/route-3.mp4.stop                                              #
   `testing-onboarding-locally.md` for why. `stack` does both.
 - **Nuxt DevTools** overlays the bottom of the page and intercepts clicks. Press Enter in
   a field rather than clicking a covered button.
+- **Close agent-browser's session after a relaunch** (`agent-browser --session desktop
+  close`). It keeps its connection to the old app otherwise.
 - **Quit before relaunching.** `quit` waits for the process to exit. A relaunch racing a
   still-exiting app sees "already running" and does nothing.
 - **What CDP and the mailbox can't show**: whether the window actually comes to the

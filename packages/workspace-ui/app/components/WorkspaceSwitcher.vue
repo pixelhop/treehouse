@@ -9,6 +9,8 @@ const ws = useWorkspaceData();
 const api = useTreehouseApi();
 const qc = useQueryClient();
 
+const webApp = useWebApp();
+
 const menuOpen = ref(false);
 const dialog = ref<null | "create" | "edit">(null);
 
@@ -102,7 +104,7 @@ const createMut = useMutation({
     // just made this workspace in the desktop app, so asking "sync a folder?" first
     // was one more click between them and the thing they came to do. The folder
     // picker's Cancel is the "not now".
-    navigateTo(`/connect?workspace=${encodeURIComponent(w.id)}&created=1`);
+    void webApp.goToPage("/connect", { workspace: w.id, created: "1" });
   },
 });
 

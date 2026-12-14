@@ -20,7 +20,6 @@ import {
   distinctStatuses,
 } from "#workspace-ui/utils/board";
 import { isMarkdownPath } from "shared";
-import { basename } from "#workspace-ui/utils/format";
 import { wikilinkResolverFor, workspaceFileSource } from "#workspace-ui/utils/fileSource";
 import { containsExecutableScript, contentIdentity } from "#workspace-ui/utils/htmlScripts";
 import { needsSetup } from "#workspace-ui/utils/setupPrompt";
@@ -705,9 +704,6 @@ const showFolderSwitcher = computed(() => folderMode.value && folderViewOptions.
 // things you do to the one already open.
 const menuItemClass =
   "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-fg no-underline transition hover:bg-surface-2 lg:py-1.5";
-const openFileName = computed(() =>
-  ws.selectedEntry.value ? basename(ws.selectedEntry.value.path) : "",
-);
 const downloadUrl = computed(() =>
   ws.selectedEntry.value && ws.workspaceId.value
     ? api.fileUrl(ws.workspaceId.value, ws.selectedEntry.value.path, { download: true })
@@ -799,7 +795,8 @@ async function copyPath() {
         Refresh
       </button>
       <template v-if="ws.selectedEntry.value">
-        <a :href="downloadUrl" :download="openFileName" :class="menuItemClass">
+        <!-- No `download` attribute: see FileInfoSummary's download link. -->
+        <a :href="downloadUrl" :class="menuItemClass">
           <IconDownload class="h-4 w-4 shrink-0 text-fg-subtle" />
           Download
         </a>

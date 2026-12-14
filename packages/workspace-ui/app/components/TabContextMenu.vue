@@ -17,9 +17,12 @@ const onlyOne = computed(() => tabs.state.value.tabs.length <= 1);
 const isLast = computed(() => tabs.state.value.tabs.at(-1)?.id === id.value);
 const canReveal = computed(() => props.view.tab.kind === "path" && !props.view.gone);
 
+// A copied link is for opening elsewhere, so it uses the web app's public address.
+const webApp = useWebApp();
+
 async function copyLink() {
   try {
-    await navigator.clipboard.writeText(new URL(props.view.tab.href, window.location.origin).href);
+    await navigator.clipboard.writeText(new URL(props.view.tab.href, webApp.publicOrigin()).href);
   } catch {
     // clipboard refused — nothing useful to say about it here
   }

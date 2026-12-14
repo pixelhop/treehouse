@@ -6,7 +6,8 @@ import { build } from "esbuild";
 // it drives + their deps like chokidar) into a single CommonJS file. Electron's
 // main process is CJS; `electron` itself is provided by the runtime so it stays
 // external. Bundling to one file sidesteps pnpm's symlinked node_modules layout
-// inside the packaged .app (the renderer loads the remote SPA — near-zero local UI).
+// inside the packaged .app. The workspace UI is a separate build
+// (packages/desktop-ui), shipped as an extra resource; see electron-builder.yml.
 
 const dir = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(readFileSync(`${dir}package.json`, "utf8"));

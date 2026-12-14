@@ -14,4 +14,7 @@ export const browserPlatform: Platform = {
     window.location.href = url;
     return "redirected";
   },
+  // This page is the web app, at the API's real address.
+  webAppOrigin: null,
+  serverAddress: null,
 };

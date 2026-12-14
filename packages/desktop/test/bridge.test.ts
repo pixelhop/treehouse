@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { BRIDGE_CHANNELS, isValidWorkspaceId, mayExposeBridge } from "../src/bridge";
+import {
+  APP_ORIGIN_ARG,
+  appOriginFromArgv,
+  BRIDGE_CHANNELS,
+  isValidWorkspaceId,
+  mayExposeBridge,
+} from "../src/bridge";
 
 // The bridge is the only privileged surface the remote page can see, so its two
 // guards carry real weight: what counts as a workspace id, and which origins get
@@ -61,6 +67,28 @@ describe("mayExposeBridge", () => {
   it("returns false rather than throwing on unparseable input", () => {
     expect(mayExposeBridge("not-a-url", APP)).toBe(false);
     expect(mayExposeBridge(APP, "not-a-url")).toBe(false);
+  });
+
+  it("exposes the bridge on the bundled UI too", () => {
+    // The workspace is the bundle; the web app's onboarding pages use it as well.
+    expect(mayExposeBridge("treehouse-app://app", APP)).toBe(true);
+  });
+
+  it("never exposes it to an opaque origin or a bundle look-alike", () => {
+    // A sandboxed frame's origin is the string "null", and so is Node's idea of
+    // the bundle's: "null" must match nothing.
+    expect(mayExposeBridge("null", APP)).toBe(false);
+    expect(mayExposeBridge("null", "null")).toBe(false);
+    expect(mayExposeBridge("treehouse-app://app.evil", APP)).toBe(false);
+    expect(mayExposeBridge("treehouse-app://other", APP)).toBe(false);
+    expect(mayExposeBridge("treehouse-app://app/", APP)).toBe(false);
+  });
+});
+
+describe("appOriginFromArgv", () => {
+  it("refuses an opaque origin", () => {
+    expect(appOriginFromArgv([`${APP_ORIGIN_ARG}data:text/html,x`])).toBeNull();
+    expect(appOriginFromArgv([`${APP_ORIGIN_ARG}treehouse-app://app`])).toBeNull();
   });
 });
 

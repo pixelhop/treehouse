@@ -503,7 +503,6 @@ onBeforeUnmount(clearOriginalHighlight);
       <FileInfoSummary
         :summary="editedSummary"
         :download-url="downloadUrl"
-        :file-name="fileName"
         :copied="copied"
         @copy="copyPath"
       />

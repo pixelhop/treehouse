@@ -10,10 +10,10 @@ import { ACTIVE_WS_KEY } from "#workspace-ui/utils/workspaceState";
 
 const api = useTreehouseApi();
 const qc = useQueryClient();
-const {
-  public: { apiUrl },
-} = useRuntimeConfig();
-const mcpUrl = `${apiUrl as string}/api/mcp`;
+// The address agents and the CLI are told to use: the server's real one, which
+// in the desktop app's bundled UI is not the address this page calls.
+const apiUrl = useWebApp().serverAddress;
+const mcpUrl = `${apiUrl}/api/mcp`;
 // Agents connect over OAuth: no key in the command, the agent opens a browser
 // for the user to sign in and name the connection.
 const oauthSnippet = `claude mcp add --transport http treehouse ${mcpUrl}`;
@@ -290,7 +290,7 @@ const openWorkspace = computed(() => {
         :access="justCreated.access"
         :reach="justCreated.reach"
         :workspace="openWorkspace"
-        :api-url="apiUrl as string"
+        :api-url="apiUrl"
         @done="backToList"
       />
     </div>

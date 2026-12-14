@@ -26,9 +26,11 @@ const props = defineProps<{
 const api = useTreehouseApi();
 const qc = useQueryClient();
 
+// Share URLs are for other people, so they use the web app's public address.
+const webApp = useWebApp();
 const origin = ref("");
 onMounted(() => {
-  origin.value = window.location.origin;
+  origin.value = webApp.publicOrigin();
 });
 
 const sharesQuery = useQuery({

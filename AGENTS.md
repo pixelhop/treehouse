@@ -8,6 +8,8 @@ This repository is **Treehouse** — an agent-native + human shared file workspa
 - `packages/db` – Prisma 7 client (driver adapter). better-auth schema **plus hand-maintained Treehouse models** (Workspace, FileNode, ChangeEvent).
 - `packages/workers` – Nitro-based BullMQ worker (billing maintenance jobs). Runs on Node.
 - `packages/cli` – `treehouse` two-way sync CLI (run via `bin/treehouse.mjs`). Syncs a local folder to a workspace using a workspace-scoped API key.
+- `packages/desktop` – the Electron desktop app (macOS): menubar, synced-folder management and the sync daemon it ships. Its workspace window shows `packages/desktop-ui`, served from the `treehouse-app://app` custom protocol, and forwards that UI's `/api` calls to the API through the main process; sign-in and onboarding are the web app's pages, in the same window. The trust model is in `docs/solutions/architecture-patterns/electron-remote-content-shell.md`.
+- `packages/desktop-ui` – the desktop app's bundled UI. Extends `packages/workspace-ui`, generated to static files and packaged into the desktop app. See its `AGENTS.md`.
 - `packages/design` – brand/design tokens, fonts, and logo/motif SVG assets. The spec is `/design.md` at the repo root (machine-readable YAML frontmatter + prose rules); the package is the implementation.
 - `packages/marketing` – Nuxt 4 marketing site (same stack/deploy target as `app`). Hosts the live brand reference at `/brand`. Dev: `vp run marketing#dev` (port 3030; needs `TMPDIR=/tmp` on macOS — same vite-node socket caveat the dev-env script handles for the app).
 

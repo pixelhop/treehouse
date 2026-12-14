@@ -1,12 +1,13 @@
 // What the surface this page runs on can do.
 //
-// This UI is shown in a browser and in the desktop shell's window, and a few
-// things genuinely differ between them. Shared UI asks the platform what it can
-// do here and never which surface it is on, so a new surface is a new
-// implementation of this interface rather than another round of checks scattered
-// through pages and components. The app extending this layer implements it and
-// provides it (see composables/usePlatform.ts); the web app's two implementations
-// are in packages/app/app/platform/.
+// This UI is shown in a browser, in the desktop shell's window as part of the
+// web app, and as the desktop app's own bundled UI, and a few things genuinely
+// differ between them. Shared UI asks the platform what it can do here and never
+// which surface it is on, so a new surface is a new implementation of this
+// interface rather than another round of checks scattered through pages and
+// components. The app extending this layer implements it and provides it (see
+// composables/usePlatform.ts); the web app's two implementations are in
+// packages/app/app/platform/, the desktop app's in packages/desktop-ui/app/platform/.
 
 export interface DesktopFolder {
   workspaceId: string;
@@ -116,4 +117,30 @@ export interface Platform {
    * Browser: redirects this document. Shell: opens the system browser.
    */
   openBillingUrl(url: string): "redirected" | "external";
+
+  /**
+   * The web app's public origin, when this page is not served from it.
+   *
+   * Two things follow from it (see composables/useWebApp.ts). Links a person
+   * copies or shares (copy link, share URLs, set-up prompts) must use the
+   * address everyone else can open. And the pages this layer does not have
+   * (sign-in, `/connect`, `/link`, `/plans`, invites) are on the web app, so
+   * leaving for one is a full navigation there rather than a route change.
+   *
+   * Browser: null, this page IS the web app, so its own origin and router
+   * answer both. Shell: null, it loads the web app. Bundled desktop UI: the web
+   * app origin of the server it is pointed at.
+   */
+  readonly webAppOrigin: string | null;
+
+  /**
+   * The API's real address, when it differs from the `apiUrl` this page calls.
+   * Shown wherever the UI tells a person or an agent where the server is (the
+   * MCP URL, CLI set-up), so it must be an address they can reach.
+   *
+   * Browser and shell: null, they call the API at its real address. Bundled
+   * desktop UI: the server's address, because its own `apiUrl` is an internal
+   * forwarding address only the app itself can use.
+   */
+  readonly serverAddress: string | null;
 }

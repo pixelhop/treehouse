@@ -7,7 +7,8 @@
   "types": "./index.ts",
   "exports": {
     ".": "./index.ts",
-    "./linkScan": "./linkScan.ts"
+    "./linkScan": "./linkScan.ts",
+    "./desktopRenderer": "./desktopRenderer.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

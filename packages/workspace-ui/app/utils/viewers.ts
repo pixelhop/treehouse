@@ -191,6 +191,7 @@ export const VIEWERS: Record<ViewerKind, ViewerDef> = {
       component: ImageViewer,
       props: {
         src: ctx.fileSource.fileUrl(ctx.entry.path),
+        downloadHref: ctx.fileSource.downloadUrl(ctx.entry.path),
         name: ctx.entry.path,
         onError: ctx.onMediaError,
       },
@@ -207,7 +208,7 @@ export const VIEWERS: Record<ViewerKind, ViewerDef> = {
     render: (ctx) => ({
       component: BinaryViewer,
       props: {
-        href: ctx.fileSource.fileUrl(ctx.entry.path),
+        href: ctx.fileSource.downloadUrl(ctx.entry.path),
         name: ctx.entry.path,
         size: ctx.entry.size,
       },

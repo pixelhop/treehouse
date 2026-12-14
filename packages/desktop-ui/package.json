@@ -1,0 +1,23 @@
+{
+  "name": "desktop-ui",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "generate": "nuxt generate",
+    "typecheck": "nuxt prepare && vue-tsc -b --noEmit",
+    "postinstall": "pnpm exec nuxt prepare"
+  },
+  "dependencies": {
+    "@tanstack/vue-query": "^5.104.1",
+    "design": "workspace:*",
+    "nuxt": "^4.6.3",
+    "shared": "workspace:*",
+    "workspace-ui": "workspace:*"
+  },
+  "devDependencies": {
+    "rolldown": "~1.2.13",
+    "typescript": "^6.0.3",
+    "vue-tsc": "^3.3.12"
+  }
+}

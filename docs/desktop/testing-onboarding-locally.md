@@ -72,10 +72,18 @@ rm -rf "$TREEHOUSE_HOME" && mkdir -p "$TREEHOUSE_HOME"
 # A daemon in the same isolated home, so the app never installs a launchd service
 node packages/cli/bin/treehouse.mjs daemon &
 
+# The workspace UI the app bundles, then the app itself
+TMPDIR=/tmp pnpm --filter desktop-ui run generate
 node packages/desktop/scripts/build.mjs
 TREEHOUSE_APP_ORIGIN=http://127.0.0.1:3000 NODE_ENV=test \
   npx electron packages/desktop/dist/main.cjs
 ```
+
+Generate the bundled UI again after changing `packages/desktop-ui` or
+`packages/workspace-ui`: the app serves `packages/desktop-ui/.output/public` as it is.
+Build it without `NUXT_PUBLIC_API_URL` set, or it refuses to start. It calls the API
+through the app's main process, which forwards to the API of the server
+`TREEHOUSE_APP_ORIGIN` names.
 
 `NODE_ENV=test` is a safety belt: it stops the CLI installing or rewriting the
 real `~/Library/LaunchAgents/io.treehouse.daemon.plist`, which is **not** isolated
@@ -91,7 +99,8 @@ the Electron binary.
 3. **Folder step** — a native dialog, defaulted to `~/Treehouse/<workspace name>`.
    Confirm it is named after the _real_ workspace, never `Workspace`.
 4. **Approve** the device grant.
-5. **Syncing** — the workspace window opens signed in.
+5. **Syncing** — the workspace window opens signed in, on the bundled UI:
+   `location.origin` is `treehouse-app://app`.
 
 Then exercise the menubar: the folder's path, Change Location, Stop Syncing, and
 Add a Folder.

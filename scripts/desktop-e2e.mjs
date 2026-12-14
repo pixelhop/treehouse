@@ -6,6 +6,7 @@
 //
 //   node scripts/desktop-e2e.mjs stack            start api :3110 + app :3100 (IPv4), wait for ready
 //   node scripts/desktop-e2e.mjs launch [--fresh] [--link <url>]  build + launch (CDP :9333), optionally cold-started from a link
+//                                                 (regenerates the bundled UI first when its sources changed)
 //   node scripts/desktop-e2e.mjs deeplink <url>   deliver a treehouse:// link (second instance)
 //   node scripts/desktop-e2e.mjs open <url>       fire it through macOS `open` (needs E2E_REAL_PROTOCOL=1 launch)
 //   node scripts/desktop-e2e.mjs dialog           print the native dialog the app is waiting on
@@ -40,6 +41,13 @@ const APP_ORIGIN = `http://127.0.0.1:${APP_PORT}`;
 const API_ORIGIN = `http://127.0.0.1:${API_PORT}`;
 const ELECTRON = path.join(ROOT, "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron");
 const MAIN = path.join(ROOT, "packages/desktop/dist/main.cjs");
+// The bundled workspace UI the app serves from treehouse-app://app, and what it is
+// generated from.
+const UI_SHELL = path.join(ROOT, "packages/desktop-ui/.output/public/200.html");
+const UI_SOURCES = ["desktop-ui", "workspace-ui", "shared", "design"].map((p) =>
+  path.join(ROOT, "packages", p),
+);
+const UI_SKIP = new Set(["node_modules", ".nuxt", ".output", ".data", "test"]);
 const INSTALLED_BUNDLE_ID = "io.treehouse.desktop";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -154,6 +162,37 @@ async function stack() {
   console.log(`stack ready  app ${APP_ORIGIN}  api ${API_ORIGIN}`);
 }
 
+/** The newest modification time of any source file under `dir`. */
+function newestSource(dir) {
+  let newest = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (UI_SKIP.has(entry.name)) continue;
+    const p = path.join(dir, entry.name);
+    newest = Math.max(newest, entry.isDirectory() ? newestSource(p) : fs.statSync(p).mtimeMs);
+  }
+  return newest;
+}
+
+/** Generate the bundled UI unless the existing build is newer than its sources.
+ * A stale build is the trap: the app would show yesterday's UI and the run would
+ * test the wrong code. */
+function ensureUi() {
+  const built = fs.existsSync(UI_SHELL) ? fs.statSync(UI_SHELL).mtimeMs : 0;
+  if (built > Math.max(...UI_SOURCES.map(newestSource))) return;
+  console.log("generating the bundled UI (packages/desktop-ui)…");
+  const env = { ...process.env, TMPDIR: "/tmp", NUXT_DEVTOOLS: "false" };
+  // The bundle calls the API at its own origin; an inherited override would bake
+  // another address into it (the app refuses to start on such a build).
+  delete env.NUXT_PUBLIC_API_URL;
+  delete env.ELECTRON_RUN_AS_NODE;
+  const log = fs.openSync(path.join(E2E, "ui-generate.log"), "w");
+  execFileSync("pnpm", ["--filter", "desktop-ui", "run", "generate"], {
+    cwd: ROOT,
+    env,
+    stdio: ["ignore", log, log],
+  });
+}
+
 function ensureDaemon() {
   if (pgrep(`treehouse.mjs daemon`).length && fs.existsSync(path.join(TH_HOME, "daemon.sock")))
     return;
@@ -175,6 +214,7 @@ async function launch(flags) {
   }
   fs.mkdirSync(HOME, { recursive: true });
   fs.mkdirSync(TH_HOME, { recursive: true });
+  ensureUi();
   execFileSync("node", ["packages/desktop/scripts/build.mjs"], { cwd: ROOT, stdio: "ignore" });
   ensureDaemon();
 
@@ -346,7 +386,7 @@ if (!commands[cmd]) {
     fs
       .readFileSync(fileURLToPath(import.meta.url), "utf8")
       .split("\n")
-      .slice(1, 23)
+      .slice(1, 24)
       .join("\n"),
   );
   process.exit(cmd ? 1 : 0);

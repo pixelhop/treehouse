@@ -337,11 +337,16 @@ function openInBrowserTab(node: TreeNode) {
   const id = tabs?.workspaceId.value;
   if (id) window.open(appRouteFor(id, node.path), "_blank", "noopener");
 }
+// A copied link is for opening elsewhere, so it uses the web app's public address.
+const webApp = useWebApp();
+
 async function copyNodeLink(node: TreeNode) {
   const id = tabs?.workspaceId.value;
   if (!id) return;
   try {
-    await navigator.clipboard.writeText(new URL(appRouteFor(id, node.path), location.origin).href);
+    await navigator.clipboard.writeText(
+      new URL(appRouteFor(id, node.path), webApp.publicOrigin()).href,
+    );
   } catch {
     // clipboard refused — nothing useful to say about it here
   }
