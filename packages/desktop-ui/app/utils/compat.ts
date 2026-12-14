@@ -62,6 +62,15 @@ export interface RouteFacts {
 }
 
 /**
+ * Whether a path is the notice. The router serves the page in any letter case
+ * and with a closing slash, so those count: missed, the notice would send the
+ * person on to itself and show nothing.
+ */
+function isNotice(path: string): boolean {
+  return path.toLowerCase().replace(/\/$/, "") === UPDATE_REQUIRED;
+}
+
+/**
  * Where a route goes for a verdict, or null to let it through. With something
  * to update, every route goes to the notice, which keeps where the person was
  * going in `to`. With nothing to update, or no answer yet, the notice sends
@@ -69,15 +78,13 @@ export interface RouteFacts {
  * the workspace.
  */
 export function compatRedirect(verdict: CompatVerdict | null, route: RouteFacts): string | null {
-  const onNotice = route.path === UPDATE_REQUIRED;
+  const onNotice = isNotice(route.path);
   if (verdict === "update-app" || verdict === "update-server") {
     return onNotice ? null : `${UPDATE_REQUIRED}?to=${encodeURIComponent(route.fullPath)}`;
   }
   if (!onNotice) return null;
   const next = signInDestination(route.query.to);
-  return new URL(next, "https://bundle.invalid").pathname === UPDATE_REQUIRED
-    ? AFTER_SIGN_IN
-    : next;
+  return isNotice(new URL(next, "https://bundle.invalid").pathname) ? AFTER_SIGN_IN : next;
 }
 
 /** The host of the server's address, for naming it in the notice. */

@@ -93,6 +93,13 @@ describe("compatRedirect", () => {
     expect(compatRedirect("update-server", route(UPDATE_REQUIRED))).toBeNull();
   });
 
+  it("knows the notice by the other addresses the router serves it at", () => {
+    for (const path of [`${UPDATE_REQUIRED}/`, "/Update-Required"]) {
+      expect(compatRedirect("update-app", route(path)), path).toBeNull();
+      expect(compatRedirect("ok", route(`${path}?to=%2Fsetup`)), path).toBe("/setup");
+    }
+  });
+
   it("lets every other route through when nothing needs updating, or before an answer", () => {
     for (const verdict of ["ok", null] as const) {
       for (const path of routes) expect(compatRedirect(verdict, route(path))).toBeNull();
@@ -115,6 +122,8 @@ describe("compatRedirect", () => {
       "/x/..//evil.example",
       UPDATE_REQUIRED,
       `${UPDATE_REQUIRED}?to=%2Fsetup`,
+      `${UPDATE_REQUIRED}/`,
+      "/Update-Required",
     ]) {
       const notice = route(`${UPDATE_REQUIRED}?to=${encodeURIComponent(to)}`);
       expect(compatRedirect("ok", notice), to).toBe("/workspace");
