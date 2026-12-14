@@ -34,6 +34,25 @@ describe("signInDestination", () => {
       expect(signInDestination(hostile), hostile).toBe(AFTER_SIGN_IN);
     }
   });
+
+  it("refuses a path that only becomes another origin once it is resolved", () => {
+    for (const hostile of [
+      "/x/..//evil.example/path",
+      "/.//evil.example/path",
+      "/x/..\\/evil.example",
+      "/x/../\\evil.example",
+    ]) {
+      expect(signInDestination(hostile), hostile).toBe(AFTER_SIGN_IN);
+    }
+  });
+
+  it("never returns a destination a browser would read as another origin", () => {
+    for (const redirect of ["/a/../b", "/a//b", "/w/x/..//y", "/%2F%2Fevil.example"]) {
+      const destination = signInDestination(redirect);
+      expect(destination.startsWith("//"), redirect).toBe(false);
+      expect(destination.startsWith("/"), redirect).toBe(true);
+    }
+  });
 });
 
 describe("web app addresses for email links", () => {

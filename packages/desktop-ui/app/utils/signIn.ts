@@ -28,6 +28,10 @@ export function signInDestination(redirect: unknown): string {
     return AFTER_SIGN_IN;
   }
   if (url.origin !== base) return AFTER_SIGN_IN;
+  // Resolving can itself produce a `//host` path: `/x/..//evil.example` becomes
+  // `//evil.example`. The check above ran on what was typed, so it runs again on
+  // what came out.
+  if (url.pathname.startsWith("//")) return AFTER_SIGN_IN;
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
