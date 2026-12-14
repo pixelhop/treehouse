@@ -249,8 +249,10 @@ Merge only once no supported shell loads the website for onboarding. Then remove
   they work, so nothing is refused yet.
 - **The server** adds `compat: { level, minClient }` to `GET /api/health`. Nothing else
   changes on the server.
-- **The app** (`packages/desktop-ui` only) asks `/api/health` through the forwarder once
-  per app load (`useServerCompat`, `utils/compat.ts`). An answer without a usable
+- **The app** (`packages/desktop-ui` only) asks `/api/health` through the forwarder
+  (`useServerCompat`, `utils/compat.ts`) until the server has answered, then not again in
+  that app load. While there is no answer, each navigation asks again, one question at a
+  time, so an app opened with no connection finds out once the server is back. An answer without a usable
   `compat` block reads as level 0 with no minimum. A request that fails (offline,
   timed out, a 5xx, not JSON) is not a compatibility problem and leaves the verdict as it
   was, so a server that is merely down still produces the errors it produced before, and
@@ -259,8 +261,9 @@ Merge only once no supported shell loads the website for onboarding. Then remove
   sign-in pages included, to `/update-required` while the verdict is "update-app" or
   "update-server", and sends that page back to where the person was going (its `to`, a
   path in the bundle) or `/workspace` once it is "ok". The page uses the onboarding
-  layout and `OnboardingStep`, names the server's host, points at **Check for
-  Updates…** in the menu bar for an old app, and says whoever runs the server has to
+  layout and `OnboardingStep`, names the server's host, points at the update
+  item in the menu bar icon's menu for an old app (not by its label, which changes with
+  the updater's state), and says whoever runs the server has to
   update it for an old server. "Try again" asks once more.
 - **Waiting rule.** The first navigation of an app load waits for the answer for at
   most 800 ms (`FIRST_ANSWER_WAIT_MS`). Later navigations never wait. An answer that
@@ -270,8 +273,14 @@ Merge only once no supported shell loads the website for onboarding. Then remove
   for a newer app, an app asking for a newer server, a server with no `compat` block,
   and a server that is down (the bundle's sign-in page, as before this step). The web app
   does not check: it deploys with its server.
-- Not covered: the sync daemon and the CLI, which call the API on their own; any
-  negotiation beyond the two numbers.
+- Not covered: any negotiation beyond the two numbers, and every API call made outside
+  the bundle. Those are the sync daemon's, the CLI's and the main process's own, which
+  include the calls set-up makes before it shows its first page (is anyone signed in,
+  which workspaces, minting the key). If a server stops serving one of those to an old
+  app, set-up fails with its usual "didn't finish" dialog instead of the notice, and
+  a folder stops syncing with the daemon's usual error. The window shows the notice as
+  soon as it loads a page. Covering them means a check in the main process and a
+  decision about what set-up and the menu bar show for it; not built.
 
 ## Costs accepted
 

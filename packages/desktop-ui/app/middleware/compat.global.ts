@@ -6,7 +6,8 @@
 // Waiting rule: the first navigation of an app load waits for the server's
 // answer for at most FIRST_ANSWER_WAIT_MS, so a server that answers promptly
 // shows the notice before anything else. After that no navigation waits; an
-// answer that arrives late moves the window when it lands (useServerCompat).
+// answer that arrives late moves the window when it lands. While the server
+// has not answered at all, each navigation asks again (useServerCompat).
 import { compatRedirect } from "~/utils/compat";
 
 export default defineNuxtRouteMiddleware(async (to) => {

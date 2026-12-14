@@ -113,7 +113,7 @@ export function compatNotice(
       title: "Update Treehouse to carry on",
       body: [
         `This version of the app is too old for the server at ${host}.`,
-        "To get the new version, choose Check for Updates… from the Treehouse menu in the menu bar.",
+        "To update, click the Treehouse icon in the menu bar and choose the update item in its menu. It checks for a new version, or restarts the app into one that has already downloaded.",
       ],
     };
   }

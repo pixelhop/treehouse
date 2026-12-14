@@ -64,7 +64,7 @@ You're signed in to the app with an account that isn't a member of the workspace
 
 ### The app says "Update Treehouse to carry on"
 
-The server you're connected to needs a newer version of the app. Open the Treehouse menu in the menu bar and choose **Check for Updates…**, then restart the app when the update is ready.
+The server you're connected to needs a newer version of the app. Select the Treehouse icon in the menu bar and choose the update item in its menu. It checks for a new version, or reads **Restart to update to** followed by the version when one has already downloaded. Restart the app when the update is ready.
 
 ### The app says "This server needs updating"
 

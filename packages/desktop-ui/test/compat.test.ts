@@ -141,7 +141,10 @@ describe("compatNotice", () => {
     const notice = compatNotice("update-app", "https://th.example.com:8443/base");
     expect(notice?.title).toBe("Update Treehouse to carry on");
     expect(notice?.body.join(" ")).toContain("too old for the server at th.example.com:8443.");
-    expect(notice?.body.join(" ")).toContain("Check for Updates…");
+    // The menu's update item changes its label with the updater's state, so
+    // the notice must not quote one of them.
+    expect(notice?.body.join(" ")).toContain("the update item in its menu");
+    expect(notice?.body.join(" ")).not.toContain("Check for Updates");
   });
 
   it("asks for the server to be updated by whoever runs it, naming it", () => {

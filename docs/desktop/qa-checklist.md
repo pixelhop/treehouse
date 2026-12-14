@@ -399,8 +399,9 @@ need the packaged app, Finder or the Dock.
   links and API-keys snippets name that instance, not trytree.house.
 - ☐ **Out-of-date app.** Against a server whose `/api/health` reports a `minClient`
   above the app's level, the window shows "Update Treehouse to carry on", naming the
-  server's host. **Check for Updates…** in the menubar menu installs the new version, and
-  after the restart the workspace opens.
+  server's host and pointing at the update item in the menubar menu. That item, whatever
+  its label then says ("Up to date (…)", "Check for Updates…", "Restart to update to …"),
+  installs the new version, and after the restart the workspace opens.
 - ☐ **Out-of-date server.** Against a server below the app's minimum level, the window
   shows "This server needs updating", naming the host. After the server is updated,
   **Try again** opens the workspace.
