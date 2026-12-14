@@ -34,7 +34,8 @@ can do, and each app supplies an implementation.
    still uses the web pages, in the same window. Implemented; see "Where step 3
    landed" below.
 4. **Onboarding in the renderer.** The existing state machine stays; the sentinel,
-   fragment and cookie-polling plumbing goes.
+   fragment and cookie-polling plumbing goes. In two parts: the bundle's own sign-in
+   pages first, then onboarding itself. See "Where step 4 landed" below.
 5. **Server compatibility check.** The app tells an out-of-date app or server apart
    from a broken one, and says which to update.
 6. **Remove the shell-only web pages.** Merge only after the new desktop build has
@@ -115,6 +116,41 @@ internal forwarding address.
   headers to what CORS would expose on the web (today only auth tokens are stripped);
   where the bundle's own local state lives, since theme, last workspace and open tabs
   are per origin and do not carry over from the web origin.
+
+## Where step 4 landed
+
+The bundle's own sign-in pages:
+
+- The layer holds the pieces both apps build sign-in pages from: `SignInForm`,
+  `SignUpForm` with `useEmailSignUp` and `SignUpCheckEmail`, `ForgotPasswordForm`,
+  `AuthCanopy`, `HeardAboutField`, the `onboarding` layout, `OnboardingStep` and
+  `normalizeWorkspaceName`. The forms never navigate and take their email-link
+  addresses as props. The web app's pages became shells around them and look and behave
+  as they did.
+- `packages/desktop-ui` has `/sign-in`, `/sign-up` and `/forgot-password`. They follow
+  only a `redirect` that is a path in the bundle, and default to `/workspace`. Sign-up
+  goes straight to the workspace rather than the web app's `/plans`. Verification and
+  reset links go to the web app.
+- Which pages the bundle has is its router's answer, with no list in the platform:
+  `useWebApp` treats a path as the web app's when the platform names a web origin and
+  the path matches only a catch-all marked `webAppPage`. Signing out from the sidebar,
+  the auth middleware and "switch account" now reach the bundle's own sign-in page.
+- Signing in on the bundle's page goes through the forwarder, and the API's
+  `Set-Cookie` lands in the workspace partition's cookie jar (checked in the real app:
+  `get-session` through the forwarder returns the user afterwards, and sign-out clears
+  it). So the cookie-jar `changed` event onboarding is to watch fires for a bundle
+  sign-in as it does for a web one.
+- Onboarding's sign-in step still loads the web app's `/sign-in` and polls the cookie.
+  Main's hand-off only reacts to web-origin workspace routes, so a bundle sign-in never
+  triggers it, and setting the app up is unchanged.
+- Sign-in and sign-up response bodies carry the session `token`, which the forwarder
+  passes to bundle script; the trust doc says what that does and does not expose.
+- Learned for onboarding itself: signing in after a sign-out accepts whichever account
+  is typed, including one other than the account whose workspace this computer syncs,
+  on the bundle's page as it did on the web app's.
+  The workspace window then shows that account's workspace while the synced folder
+  belongs to the first. Onboarding in the renderer should decide whether a sign-in
+  outside setup that changes account is allowed, and what it does to the folder links.
 
 ## Costs accepted
 
