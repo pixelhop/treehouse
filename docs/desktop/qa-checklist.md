@@ -385,6 +385,9 @@ need the packaged app, Finder or the Dock.
 - ☐ **Billing and external links** open in the default browser, not in the app window.
 - ☐ **Self-hosted server.** Against a self-hosted instance the bundle signs in and its
   links and API-keys snippets name that instance, not trytree.house.
+- ☐ **Two servers.** With folders linked on two servers and one server's workspace open,
+  choosing a folder on the other server from the menubar replaces the window, and the
+  workspace that opens loads its files (its requests go to its own server).
 
 ## Credential-gated verifications (feed from U11)
 

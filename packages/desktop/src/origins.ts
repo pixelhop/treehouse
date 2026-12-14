@@ -44,6 +44,18 @@ export function normalizeOrigin(url: string): string | null {
   }
 }
 
+/**
+ * Whether two sets of origins name the same server: the same web app origin and
+ * the same API origin. An origin that does not parse matches nothing.
+ */
+export function sameServer(a: TrustedOrigins, b: TrustedOrigins): boolean {
+  const app = normalizeOrigin(a.app);
+  const api = normalizeOrigin(a.api);
+  return (
+    app !== null && api !== null && app === normalizeOrigin(b.app) && api === normalizeOrigin(b.api)
+  );
+}
+
 /** Whether an app origin is the built-in default hosted one (no TOFU needed). */
 function isDefaultOrigin(appOrigin: string): boolean {
   const o = normalizeOrigin(appOrigin);

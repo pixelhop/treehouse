@@ -4,7 +4,7 @@ import { setBundleTarget, setFailedNavigationHandler } from "./bundle-server";
 import { bundleUrlForWebRoute, bundleWorkspaceUrl, isBundleApiPage } from "./bundle-urls";
 import { failedDownloadDetail } from "./downloads";
 import { parseWorkspaceSentinel } from "./contract";
-import type { TrustedOrigins } from "./origins";
+import { sameServer, type TrustedOrigins } from "./origins";
 import {
   isAllowedFrameNavigation,
   isAllowedNavigation,
@@ -76,6 +76,8 @@ export async function clearWorkspaceSession(): Promise<void> {
 }
 
 let workspaceWindow: BrowserWindow | null = null;
+/** The server the live workspace window was opened for. */
+let workspaceOrigins: TrustedOrigins | null = null;
 
 /**
  * Whether a web page may hand the window over to the bundled UI right now.
@@ -168,20 +170,29 @@ export function getWorkspaceWindow(): BrowserWindow | null {
 }
 
 /**
- * Open (or focus, if already open) the workspace window on `url`: a bundled UI
- * URL for the workspace, a web app URL for sign-in and onboarding. The window is
- * destroyed — not hidden — when closed, to shed Chromium memory; the tray keeps
- * the process alive.
+ * Open (or focus, if already open for this server) the workspace window on
+ * `url`: a bundled UI URL for the workspace, a web app URL for sign-in and
+ * onboarding. The window is destroyed — not hidden — when closed, to shed
+ * Chromium memory; the tray keeps the process alive.
  */
 export function openWorkspaceWindow(url: string, origins: TrustedOrigins): BrowserWindow {
   const existing = getWorkspaceWindow();
-  if (existing) {
+  if (existing && workspaceOrigins && sameServer(workspaceOrigins, origins)) {
     existing.focus();
     return existing;
+  }
+  // A window opened for another server cannot be reused. Its navigation
+  // allow-list, its preload's app origin and the pages it has loaded all belong
+  // to that server, and the bundle's forwarder would go on sending this server's
+  // requests there. It is replaced, so everything below is built for `origins`.
+  if (existing) {
+    workspaceWindow = null;
+    existing.destroy();
   }
 
   // The bundle's forwarder follows the window, so it talks to the same server the
   // window's allow-list was built for.
+  workspaceOrigins = origins;
   setBundleTarget(origins);
   applyPermissionLockdown(WORKSPACE_PARTITION, origins);
   const win = new BrowserWindow(

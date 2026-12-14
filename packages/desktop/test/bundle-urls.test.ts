@@ -8,7 +8,7 @@ import {
   isBundleApiPage,
   isWorkspaceRoute,
 } from "../src/bundle-urls";
-import { normalizeOrigin } from "../src/origins";
+import { normalizeOrigin, sameServer } from "../src/origins";
 
 const WEB = "https://app.trytree.house";
 
@@ -67,6 +67,31 @@ describe("normalizeOrigin", () => {
     expect(normalizeOrigin("https://app.trytree.house/w/x")).toBe("https://app.trytree.house");
     expect(normalizeOrigin("http://127.0.0.1:3100/")).toBe("http://127.0.0.1:3100");
     expect(normalizeOrigin("garbage")).toBeNull();
+  });
+});
+
+describe("sameServer", () => {
+  const hosted = { app: "https://app.trytree.house", api: "https://api.trytree.house" };
+
+  it("matches the same web app and API origins, however they are spelled", () => {
+    expect(sameServer(hosted, hosted)).toBe(true);
+    expect(
+      sameServer(hosted, { app: "https://app.trytree.house/", api: "https://api.trytree.house/" }),
+    ).toBe(true);
+  });
+
+  it("tells two servers apart by either origin", () => {
+    expect(sameServer(hosted, { ...hosted, api: "https://api.example.com" })).toBe(false);
+    expect(sameServer(hosted, { ...hosted, app: "https://files.example.com" })).toBe(false);
+    expect(sameServer(hosted, { app: "http://127.0.0.1:3100", api: "http://127.0.0.1:3110" })).toBe(
+      false,
+    );
+  });
+
+  it("never matches origins that do not parse, not even each other", () => {
+    const broken = { app: "garbage", api: "also garbage" };
+    expect(sameServer(broken, broken)).toBe(false);
+    expect(sameServer(hosted, broken)).toBe(false);
   });
 });
 
