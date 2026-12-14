@@ -204,8 +204,10 @@ export function reduce(state: OnboardingState, event: OnboardingEvent): Onboardi
           step: "grant",
           ctx: {
             ...ctx,
+            // The workspace keeps its own name. The folder's may differ (a
+            // folder the person chose, a sanitised name, a collision suffix),
+            // and the set-up screen shows both.
             folderRoot: event.plan.root,
-            workspaceName: event.plan.name,
             folderWarning: event.plan.tccWarning,
           },
         };

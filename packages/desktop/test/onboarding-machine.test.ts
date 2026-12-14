@@ -139,13 +139,19 @@ describe("reduce (transitions)", () => {
     expect(reduce(s, { type: "retry" }).step).toBe("workspace");
   });
 
-  it("folder → grant records the folder root + name + warning", () => {
+  it("folder → grant records the folder root + warning", () => {
     const plan: FolderPlan = { name: "Acme 2", root: "/h/Treehouse/Acme 2", tccWarning: "w" };
     const s = reduce(state("folder"), { type: "folderReady", plan });
     expect(s.step).toBe("grant");
     expect(s.ctx.folderRoot).toBe("/h/Treehouse/Acme 2");
-    expect(s.ctx.workspaceName).toBe("Acme 2");
     expect(s.ctx.folderWarning).toBe("w");
+  });
+
+  it("folder → grant keeps the workspace's own name when the folder's differs", () => {
+    const plan: FolderPlan = { name: "Local docs", root: "/h/Local docs" };
+    const s = reduce(state("folder", { workspaceName: "Acme" }), { type: "folderReady", plan });
+    expect(s.ctx.workspaceName).toBe("Acme");
+    expect(s.ctx.folderRoot).toBe("/h/Local docs");
   });
 
   it("grant → starting records the key id + workspace", () => {

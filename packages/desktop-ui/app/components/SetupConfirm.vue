@@ -11,8 +11,9 @@ const props = defineProps<{ view: OnboardingView; bridge: OnboardingBridge }>();
 
 const api = useTreehouseApi();
 
-// For the workspace's icon. The name comes with the view, so a failed lookup
-// costs only the icon.
+// For the workspace's icon, and its name when the flow has only the folder's
+// (Re-authenticate starts from the folder). The view's name shows until the
+// lookup answers, so a failed lookup costs only the icon.
 const workspace = ref<WorkspaceInfo | null>(null);
 onMounted(async () => {
   if (!props.view.workspaceId) return;
@@ -22,7 +23,7 @@ onMounted(async () => {
     // The name alone still says what is being confirmed.
   }
 });
-const workspaceName = computed(() => props.view.workspaceName ?? workspace.value?.name ?? "");
+const workspaceName = computed(() => workspace.value?.name ?? props.view.workspaceName ?? "");
 
 // What this device may do. Off to one side of the main choice: most people are
 // connecting their own computer and want everything. The folders are fetched

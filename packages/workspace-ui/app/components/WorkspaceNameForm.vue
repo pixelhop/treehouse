@@ -33,9 +33,23 @@ async function submit() {
   if (!(await createAndUse(name))) creating.value = false;
 }
 
+/**
+ * The workspace this form made that was not accepted, if any. Making it and
+ * using it are two steps, and the second can fail on its own (the connection
+ * dropped in between). Another press then uses the one already made, instead of
+ * making a second with the same name or running into the plan's workspace limit.
+ */
+let made: WorkspaceInfo | null = null;
+
+/** The workspace called `name` to use: the one already made, or a new one. */
+async function workspaceNamed(name: string): Promise<WorkspaceInfo> {
+  if (made?.name !== name) made = await api.createWorkspace({ name });
+  return made;
+}
+
 async function createAndUse(name: string): Promise<boolean> {
   try {
-    return await props.create(await api.createWorkspace({ name }));
+    return await props.create(await workspaceNamed(name));
   } catch (e) {
     if (httpStatus(e) === 402) planError.value = e;
     else createError.value = "We couldn't create that workspace.";

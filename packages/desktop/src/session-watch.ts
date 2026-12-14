@@ -54,7 +54,10 @@ export async function checkSession(
     .fetch(`${apiOrigin}/api/auth/get-session`, {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-  const body: unknown = res.ok ? await res.json().catch(() => null) : null;
+  // A 200 whose body cannot be read says nothing about who is signed in, so it
+  // rejects like any other failed lookup. Read as "nobody", it would end the
+  // asking: the wait repeats lookups that fail, not ones that answer.
+  const body: unknown = res.ok ? await res.json() : null;
   return sessionVerdict(res.status, body);
 }
 

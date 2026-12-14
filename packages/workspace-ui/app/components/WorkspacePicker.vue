@@ -50,9 +50,10 @@ async function choose(workspaceId: string): Promise<boolean> {
   return false;
 }
 
-/** A workspace was just made: it joins the list and is used at once. */
+/** A workspace was just made: it joins the list and is used at once. Asked
+ * again for one that was not accepted the first time, it is not listed twice. */
 function created(ws: WorkspaceInfo): Promise<boolean> {
-  workspaces.value = [...workspaces.value, ws];
+  if (!workspaces.value.some((w) => w.id === ws.id)) workspaces.value = [...workspaces.value, ws];
   return choose(ws.id);
 }
 </script>

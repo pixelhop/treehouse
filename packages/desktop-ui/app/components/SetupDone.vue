@@ -23,6 +23,15 @@ onMounted(async () => {
   }
 });
 
+// The workspace's own name, from the list when it is there: Re-authenticate
+// starts from the folder and has only the folder's name to publish.
+const workspaceName = computed(
+  () =>
+    accountWorkspaces.value.find((w) => w.id === props.view.workspaceId)?.name ??
+    props.view.workspaceName ??
+    "",
+);
+
 const syncingNext = ref("");
 /** Set the next workspace up: the same flow, from its workspace step on. */
 function syncNext(workspaceId: string) {
@@ -36,7 +45,7 @@ function syncNext(workspaceId: string) {
     <div class="mx-auto w-full max-w-xl px-6 py-12 sm:py-20">
       <WorkspaceGrowing
         :workspace-id="view.workspaceId ?? ''"
-        :workspace-name="view.workspaceName ?? ''"
+        :workspace-name="workspaceName"
         :folder-name="view.folderName"
         :others="desktopFolders.available.value ? alsoSync : []"
         :syncing="syncingNext"
