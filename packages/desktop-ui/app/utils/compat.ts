@@ -55,7 +55,7 @@ export function verdictAfter(
 }
 
 /** The parts of a route the redirect decision reads. */
-interface RouteFacts {
+export interface RouteFacts {
   path: string;
   fullPath: string;
   query: Record<string, unknown>;

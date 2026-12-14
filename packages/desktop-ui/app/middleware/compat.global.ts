@@ -10,6 +10,6 @@
 import { compatRedirect } from "~/utils/compat";
 
 export default defineNuxtRouteMiddleware(async (to) => {
-  const target = compatRedirect(await useServerCompat().beforeRoute(), to);
+  const target = compatRedirect(await useServerCompat().beforeRoute(to), to);
   if (target) return navigateTo(target, { replace: true });
 });

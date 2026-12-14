@@ -10,11 +10,19 @@ import {
   askServerCompat,
   compatRedirect,
   FIRST_ANSWER_WAIT_MS,
+  type RouteFacts,
   verdictAfter,
 } from "~/utils/compat";
 
 const verdict = ref<CompatVerdict | null>(null);
 let firstAnswer: Promise<CompatVerdict | null> | null = null;
+/**
+ * The route the latest navigation was heading to, finished or not. A late
+ * answer can land while a navigation is still waiting on another middleware,
+ * and the router's current route is then still the page being left: sending
+ * the window from there would drop where the person was going.
+ */
+let heading: RouteFacts | null = null;
 
 export function useServerCompat() {
   const apiBase = useRuntimeConfig().public.apiUrl as string;
@@ -26,18 +34,21 @@ export function useServerCompat() {
     );
   }
 
-  /** Send the window where a verdict says it belongs, from wherever it is. */
+  /** Send the window where a verdict says it belongs, from wherever it is or
+   * is heading. */
   function follow(answer: CompatVerdict | null) {
-    const target = compatRedirect(answer, router.currentRoute.value);
+    const target = compatRedirect(answer, heading ?? router.currentRoute.value);
     if (target) void router.replace(target);
   }
 
   /**
-   * For the route middleware. The first call of an app load asks the server
-   * and waits for the answer for at most FIRST_ANSWER_WAIT_MS. If the answer
-   * comes later, it moves the window then. Every later call returns at once.
+   * For the route middleware, with the route being navigated to. The first call
+   * of an app load asks the server and waits for the answer for at most
+   * FIRST_ANSWER_WAIT_MS. If the answer comes later, it moves the window then.
+   * Every later call returns at once.
    */
-  async function beforeRoute(): Promise<CompatVerdict | null> {
+  async function beforeRoute(to: RouteFacts): Promise<CompatVerdict | null> {
+    heading = to;
     if (!firstAnswer) {
       firstAnswer = ask();
       const wait = new Promise<false>((done) =>
