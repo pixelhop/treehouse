@@ -232,9 +232,15 @@ publishes and passes the person's answers back.
   screen saying "signed in" for good. A failed lookup is repeated every few seconds
   until it answers.
 
-The web app's own pages (`/connect`, `/connect/workspace`, `/link`, its sign-in) are
-unchanged, because shells released before this change still load them, and the CLI's
-device-code login still uses `/link?code=…`.
+The web pages that existed only for that older flow are gone from the web app too: the
+workspace step (`/connect/workspace`), the page behind the folder picker
+(`/connect/folder`), the sentinel page (`/connect/chosen`) and `/link`'s app mode
+(`?app=1&workspace=…`). `/connect` stays for browser visitors, and `/link?code=…` stays
+for the CLI's device-code login. The web app's pages that still load in the app's window
+(`/plans`, invites, shares) set up a folder the way the bundle does, by asking the
+bridge's `connectFolder`. A shell from before the bundle that still loads the website
+for set-up meets a missing page at the workspace step; see the step 6 section of
+`docs/plans/2026-12-14-001-refactor-desktop-app-own-ui-plan.md`.
 
 **Amended 2026-12-15: signing out from the window.**
 
@@ -290,7 +296,7 @@ carries on. Nothing about the partition or the keys changes while the server is 
 
 **The cookie-partition trap (validated P0):** the shell's partition is a _separate cookie jar_ from the user's browser. Anything a web flow sets browser-side — session, and critically better-auth's _active organization_ — does not exist in the webview's session. The invite flow accepted membership in the browser (which called `setActive`), but the webview session fell back to the user's personal org, so the org-scoped workspace list omitted the invited workspace and the device grant livelocked (mint → mismatch → revoke → identical retry).
 
-**Rule: never build a shell flow on org/session state a browser flow set.** Resolve what you need authoritatively by id with membership checked server-side (see `/link`'s app mode resolving `?workspace` via a cross-org lookup instead of trusting the active-org list, and the bundle's direct mint, which names the workspace in the request and checks the answer names the same one).
+**Rule: never build a shell flow on org/session state a browser flow set.** Resolve what you need authoritatively by id with membership checked server-side (see the bundle's `chooseWorkspace` check, which looks the workspace up by id through the API instead of trusting the active-org list, and its direct mint, which names the workspace in the request and checks the answer names the same one).
 
 ## When to Apply
 
