@@ -512,7 +512,7 @@ Reduce all motion to a ≤100ms fade under `prefers-reduced-motion: reduce`.
 - **Raster references:** [`packages/design/assets/raster/`](./packages/design/assets/raster/) — `logo-source.png` is the logo's source render
 - **Live brand page:** [`packages/marketing/app/pages/brand.vue`](./packages/marketing/app/pages/brand.vue)
 
-The app (`packages/app`) currently ships its own `[data-theme="treehouse"]`
+The workspace UI (`packages/workspace-ui`) currently ships its own `[data-theme="treehouse"]`
 preset in `tailwind.css` with near-miss values; aligning it to these tokens is
 a follow-up.
 

@@ -25,7 +25,8 @@ Treehouse is a pnpm monorepo:
 
 - `packages/api` — Nitro API: better-auth, the file service + REST API, and the
   MCP server (`/api/mcp`).
-- `packages/app` — Nuxt 4 SPA (auth, workspace file browser, members, sharing).
+- `packages/workspace-ui` — Nuxt layer with the workspace UI (file browser, members, sharing).
+- `packages/app` — Nuxt 4 SPA, the web app (auth, invites, public shares); extends `packages/workspace-ui`.
 - `packages/db` — Prisma 7 client and the database schema.
 - `packages/workers` — BullMQ worker.
 - `packages/cli` — the `treehouse` two-way sync CLI.

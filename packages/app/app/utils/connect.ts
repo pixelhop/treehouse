@@ -35,7 +35,7 @@ export function sentinelUrl(origin: string, workspaceId: string): string {
 /** The `?app=1` marker is the SAME convention link.vue already uses, so this is
  * re-exported rather than reimplemented — two copies would drift the moment the
  * marker changed. */
-export { isLinkAppMode as isAppMode } from "./desktopApp";
+export { isLinkAppMode as isAppMode } from "workspace-ui/app/utils/desktopApp";
 
 /**
  * Read one value out of a URL fragment, decoded once.

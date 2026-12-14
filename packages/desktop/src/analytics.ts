@@ -7,7 +7,7 @@ import { PostHog } from "posthog-node";
 // Analytics for the SHELL ONLY.
 //
 // The workspace window renders the remote web app, which runs its own PostHog
-// (packages/app/app/plugins/posthog.client.ts) — everything the user does inside
+// (packages/workspace-ui/app/plugins/posthog.client.ts) — everything the user does inside
 // the workspace is already covered and must NOT be double-counted here. What is
 // otherwise completely invisible is the native shell around it: onboarding that
 // dies at the device-grant step, a sync daemon that crashes on launch, an update

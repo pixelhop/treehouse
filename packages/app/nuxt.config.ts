@@ -1,10 +1,14 @@
-import tailwindcss from "@tailwindcss/vite";
 import { posthogSourceMapCredentials, uploadPosthogSourceMaps } from "./scripts/posthog-sourcemaps";
 
 const sourceMapCredentials = posthogSourceMapCredentials(process.env);
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
+  // The workspace UI (pages under /w, the dashboard, and everything they use)
+  // lives in the shared layer. This app adds what only the website needs:
+  // sign-in and sign-up, invites, public shares, OAuth consent, the PWA and the
+  // Cloudflare deploy. It provides the layer's platform (plugins/platform.client.ts).
+  extends: ["workspace-ui"],
   compatibilityDate: "2025-07-15",
   devtools: { enabled: true },
   ssr: false,
@@ -29,19 +33,14 @@ export default defineNuxtConfig({
       ],
     },
   },
+  // Imports the layer's stylesheet and adds this app's files to what Tailwind
+  // scans (see the file).
   css: ["~/assets/css/tailwind.css"],
-  vite: {
-    plugins: [tailwindcss()],
-  },
   experimental: { appManifest: false },
-  // Flat component names (basename, no directory prefix) so nested components
-  // like components/viewers/CodeViewer.vue resolve as <CodeViewer>. Basenames
-  // are unique across the components tree.
+  // Flat component names, as in the layer. Basenames are unique across this
+  // app's components and the layer's together.
   components: [{ path: "~/components", pathPrefix: false }],
-  // Solar icons via unplugin-icons — compiled to inline SVG components at build
-  // time (zero runtime, Worker-safe). Import as `~icons/solar/<name>`. The set
-  // is pinned via the @iconify-json/solar devDependency for reproducible builds.
-  modules: ["@pinia/nuxt", ["unplugin-icons/nuxt", { autoInstall: false }], "@vite-pwa/nuxt"],
+  modules: ["@vite-pwa/nuxt"],
   // Installable PWA (phone home-screen install; offline app shell). The service
   // worker is NOT auto-registered: plugins/pwa.client.ts registers it in real
   // browsers only, so the desktop shell keeps loading straight from the network
@@ -91,17 +90,10 @@ export default defineNuxtConfig({
       globPatterns: ["**/*.{js,css,html,svg,png,ico,woff,woff2}"],
     },
   },
-  // `shared` ships raw TypeScript (no build step), so Vite must transpile it.
-  build: { transpile: ["shared"] },
   runtimeConfig: {
     public: {
-      // Overridden at runtime by NUXT_PUBLIC_API_URL. `||`, not `??`: an empty
-      // value means "not configured", not "use the empty string". With `??` an
-      // empty NUXT_PUBLIC_API_URL baked apiUrl:"", which makes the app request
-      // `/api/...` against its OWN origin instead of the API, and 500s the
-      // /.well-known/treehouse route — while looking nothing like the localhost
-      // default the deploy preflight scans for.
-      apiUrl: process.env.NUXT_PUBLIC_API_URL || "http://localhost:3010",
+      // The rest of the public config (apiUrl, tabs, hopdate) is the layer's.
+      //
       // PostHog. Unset key = analytics fully off: the client plugin returns a
       // no-op stub and the browser makes no requests at all. That is the
       // default for local dev, CI, and self-hosted instances, none of which
@@ -113,18 +105,6 @@ export default defineNuxtConfig({
       posthog: {
         key: process.env.NUXT_PUBLIC_POSTHOG_KEY || "",
         host: process.env.NUXT_PUBLIC_POSTHOG_HOST || "/ph",
-      },
-      // "What's new" release notes from Hopdate (components/WhatsNew.vue). The
-      // project key is public: it only reads published entries. Empty = the
-      // sidebar row is hidden, which is the default for local dev, CI and
-      // self-hosted instances.
-      // Workspace tabs (components/WorkspaceTabs.vue). On by default, with a
-      // toggle in the account menu to turn them off. `opt-in` starts them off
-      // with the toggle offered; `off` hides them. See useTabsEnabled.
-      tabs: process.env.NUXT_PUBLIC_TABS || "on",
-      hopdate: {
-        apiUrl: process.env.NUXT_PUBLIC_HOPDATE_API_URL || "https://api.hopdate.pixelhop.io",
-        projectKey: process.env.NUXT_PUBLIC_HOPDATE_PROJECT_KEY || "",
       },
     },
   },

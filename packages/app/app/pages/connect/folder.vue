@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import mascotFilesUrl from "design/assets/raster/mascot-files.webp";
 import { hashParam, isAppMode } from "~/utils/connect";
-import { requestedWorkspaceId } from "~/utils/desktopApp";
+import { requestedWorkspaceId } from "#workspace-ui/utils/desktopApp";
 
 // What the desktop app's window shows while its native folder picker is open.
 //

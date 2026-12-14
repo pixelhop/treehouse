@@ -73,7 +73,9 @@ malformed reports or incompatible versions and formula versions.
 The score and backlog are advisory. The audit uses `gate: all` against
 baselines saved from the fully installed base checkout, with
 `fail-on-issues: true`: introduced error-level findings fail the job; warning
-findings and inherited findings do not. Repository rules must require the
+findings and inherited findings do not. Before the audit, `.github/scripts/fallow-follow-renames.mjs`
+rewrites the baselines' paths for files the change renamed, so moving a file
+does not turn its existing findings into introduced ones. Repository rules must require the
 `Fallow code health` status check to make that failure a merge restriction.
 
 CI writes reports and baselines to the gitignored `.fallow-reports/`, not

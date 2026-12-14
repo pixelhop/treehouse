@@ -12,7 +12,7 @@ applies_when:
   - "considering adopting @posthog/nuxt, or wondering why it isn't already used"
   - "adding analytics to a new surface (a new Nuxt app, a new server)"
 related_components:
-  - packages/app/app/plugins/posthog.client.ts
+  - packages/workspace-ui/app/plugins/posthog.client.ts
   - packages/shared/analytics.ts
   - packages/api/server/utils/analytics.ts
   - packages/marketing/app/plugins/posthog.client.ts

@@ -108,18 +108,19 @@ Every write, from the web app, a synced folder or an agent, goes through one fil
 service in the API. It versions each file, keeps a conflicted copy when a write
 is based on an old version, and records who made the change.
 
-| Package                | What it is                                                                                                 |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `packages/api`         | Nitro API: authentication ([better-auth](https://better-auth.com)), the file service, REST API, MCP server |
-| `packages/app`         | Nuxt 4 single-page web app                                                                                 |
-| `packages/desktop`     | Electron desktop app that keeps a workspace in sync with a local folder                                    |
-| `packages/cli`         | `treehouse`, the two-way sync CLI                                                                          |
-| `packages/db`          | Prisma 7 client and the database schema                                                                    |
-| `packages/workers`     | BullMQ worker for background jobs                                                                          |
-| `packages/blob-worker` | Cloudflare Worker that serves file bytes, with the code it shares with the API in `packages/blob-io`       |
-| `packages/shared`      | Code shared across packages                                                                                |
-| `packages/marketing`   | The website and the public docs at [trytree.house/docs](https://trytree.house/docs)                        |
-| `packages/design`      | Brand tokens, fonts and logos (the spec is [`design.md`](./design.md))                                     |
+| Package                 | What it is                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `packages/api`          | Nitro API: authentication ([better-auth](https://better-auth.com)), the file service, REST API, MCP server |
+| `packages/app`          | Nuxt 4 single-page web app                                                                                 |
+| `packages/workspace-ui` | Nuxt layer with the workspace UI the web app is built on                                                   |
+| `packages/desktop`      | Electron desktop app that keeps a workspace in sync with a local folder                                    |
+| `packages/cli`          | `treehouse`, the two-way sync CLI                                                                          |
+| `packages/db`           | Prisma 7 client and the database schema                                                                    |
+| `packages/workers`      | BullMQ worker for background jobs                                                                          |
+| `packages/blob-worker`  | Cloudflare Worker that serves file bytes, with the code it shares with the API in `packages/blob-io`       |
+| `packages/shared`       | Code shared across packages                                                                                |
+| `packages/marketing`    | The website and the public docs at [trytree.house/docs](https://trytree.house/docs)                        |
+| `packages/design`       | Brand tokens, fonts and logos (the spec is [`design.md`](./design.md))                                     |
 
 ## Run it locally
 
