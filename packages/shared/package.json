@@ -9,7 +9,8 @@
     ".": "./index.ts",
     "./linkScan": "./linkScan.ts",
     "./desktopRenderer": "./desktopRenderer.ts",
-    "./desktopOnboarding": "./desktopOnboarding.ts"
+    "./desktopOnboarding": "./desktopOnboarding.ts",
+    "./compat": "./compat.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
