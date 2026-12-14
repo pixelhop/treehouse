@@ -6,10 +6,10 @@
 // the shell's update behaviour: today every window open loads fresh from the
 // network; with a SW the first launch after a deploy would serve the previous
 // precached build. The shell has its own update story — keep the SW out of it.
-// The gate lives in `shouldRegisterServiceWorker` (~/utils/pwa) so its branches
-// are unit-testable; the shell declares itself in the user agent
-// (`shellUserAgent` in packages/desktop/src/security.ts) exactly so this app
-// can adapt. Presentation only, never security — the SW grants nothing.
+// Whether this surface takes a service worker is the platform's
+// `usesServiceWorker` (~/platform), where the shell is recognised by the user
+// agent it declares (`shellUserAgent` in packages/desktop/src/security.ts).
+// Presentation only, never security — the SW grants nothing.
 //
 // Registration is native (`navigator.serviceWorker.register`), not
 // `virtual:pwa-register`: workbox-window did not deliver its `waiting` event
@@ -28,11 +28,7 @@
 //      That re-checks keystrokes typed in the async gap after activation was
 //      requested, and it is what gets a sibling tab off the old build.
 import { hasUnsavedWork } from "~/utils/unsavedWork";
-import {
-  makeReloadCoordinator,
-  makeUpdateActivator,
-  shouldRegisterServiceWorker,
-} from "~/utils/pwa";
+import { makeReloadCoordinator, makeUpdateActivator } from "~/utils/pwa";
 
 /** How often a long-lived tab checks the server for a new build. */
 const UPDATE_POLL_MS = 60 * 60 * 1000;
@@ -40,7 +36,7 @@ const UPDATE_POLL_MS = 60 * 60 * 1000;
 const DIRTY_RECHECK_MS = 30 * 1000;
 
 export default defineNuxtPlugin(() => {
-  if (!shouldRegisterServiceWorker(navigator.userAgent, "serviceWorker" in navigator)) return;
+  if (!usePlatform().usesServiceWorker || !("serviceWorker" in navigator)) return;
 
   // Layer 2: reload this tab when a new build takes control — whoever
   // requested it. First-install clientsClaim is distinguished by whether the

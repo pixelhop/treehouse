@@ -1,0 +1,60 @@
+// The app as the desktop shell's window loads it: the deployed web app rendered
+// as remote content (see docs/solutions/architecture-patterns/
+// electron-remote-content-shell.md).
+//
+// The shell talks to the page in two ways. Its preload exposes `window.treehouse`,
+// a read-and-request bridge for local folders. And it watches where the page
+// navigates, so a full navigation to a sentinel URL is how a page hands it a
+// workspace to set up a folder for.
+
+// From relative paths, not `~/`: this module is imported by plain unit tests,
+// where the Nuxt alias does not resolve.
+import { sentinelUrl } from "../utils/connect";
+import type { LocalFolderSync, Platform } from "./types";
+
+/** The shape the shell's preload exposes as `window.treehouse`. Mirrors
+ * packages/desktop/src/bridge.ts. */
+export interface TreehouseBridge extends LocalFolderSync {
+  version: number;
+}
+
+export function desktopShellPlatform(bridge: TreehouseBridge | null): Platform {
+  return {
+    localFolders: bridge,
+
+    // A FULL document navigation, never a router push: the shell recognises the
+    // sentinel by listening on `will-navigate`, which client-side history changes
+    // do not fire, so a push would leave it waiting. The shell cancels the
+    // navigation and takes over, so the page stays put.
+    startFolderSetup(workspaceId) {
+      window.location.assign(sentinelUrl(window.location.origin, workspaceId));
+    },
+
+    offersDesktopApp: false,
+    opensBrowserTabs: false,
+    newTabClickLabel: "⌘-click",
+    // Not ⌘W: the shell's own menu owns it (it closes the window), and a menu
+    // accelerator fires before the page sees the key.
+    receivesAppTabKeys: true,
+    generatesOwnDeviceCodes: true,
+    usesServiceWorker: false,
+
+    // A plain `location.href` is right in a browser and silently WRONG here:
+    // `hardenWebContents` (packages/desktop/src/windows.ts) allow-lists in-window
+    // navigation to the app and API origins and calls `preventDefault()` on
+    // everything else. Assigning `location` does nothing at all — no error, no
+    // navigation, just a button that appears broken.
+    //
+    // `window.open` is also denied as a window, but its handler passes safe https
+    // URLs to the system browser, which is where a payment page belongs anyway: it
+    // is the surface with the user's password manager, Apple Pay and a visible
+    // address bar to check before typing a card number into it.
+    //
+    // The workspace UI picks the change up on its own when the window regains
+    // focus — the usage query refetches on focus for exactly this reason.
+    openBillingUrl(url) {
+      window.open(url, "_blank", "noopener");
+      return "external";
+    },
+  };
+}

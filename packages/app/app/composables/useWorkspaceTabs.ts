@@ -17,7 +17,6 @@ import {
   type RouteLocationNormalized,
 } from "vue-router";
 import { appRouteFor } from "~/utils/markdownRefs";
-import { isDesktopShell } from "~/utils/runtimeSurface";
 import {
   closeToRight,
   commandTarget,
@@ -406,11 +405,11 @@ export function useTabsHost() {
     { deep: true },
   );
 
-  const desktop = isDesktopShell();
+  const appTabKeys = usePlatform().receivesAppTabKeys;
   function onKeydown(e: KeyboardEvent) {
     if (!tabs.enabled.value || !tabs.verified.value) return;
     if (!tabLocation(route as RouteLocationNormalized)) return;
-    const cmd = tabCommand(e, { desktop });
+    const cmd = tabCommand(e, { appTabKeys });
     if (!cmd) return;
     e.preventDefault();
     const s = tabs.state.value;

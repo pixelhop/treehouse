@@ -39,7 +39,7 @@ async function openPortal() {
   error.value = null;
   try {
     const { url } = await api.openBillingPortal(props.workspaceId);
-    openBillingUrl(url);
+    usePlatform().openBillingUrl(url);
   } catch {
     // Never a dead end: billing being briefly unreachable must not look like a
     // broken product.

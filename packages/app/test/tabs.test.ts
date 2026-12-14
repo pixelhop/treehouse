@@ -210,49 +210,49 @@ describe("tabCommand", () => {
   });
 
   it("takes ⌥ shortcuts everywhere", () => {
-    for (const desktop of [false, true]) {
-      expect(tabCommand(key({ altKey: true, code: "KeyT" }), { desktop })).toEqual({
+    for (const appTabKeys of [false, true]) {
+      expect(tabCommand(key({ altKey: true, code: "KeyT" }), { appTabKeys })).toEqual({
         type: "new",
       });
-      expect(tabCommand(key({ altKey: true, code: "KeyW" }), { desktop })).toEqual({
+      expect(tabCommand(key({ altKey: true, code: "KeyW" }), { appTabKeys })).toEqual({
         type: "close",
       });
       expect(
-        tabCommand(key({ altKey: true, shiftKey: true, code: "BracketRight" }), { desktop }),
+        tabCommand(key({ altKey: true, shiftKey: true, code: "BracketRight" }), { appTabKeys }),
       ).toEqual({ type: "next" });
-      expect(tabCommand(key({ altKey: true, code: "Digit2" }), { desktop })).toEqual({
+      expect(tabCommand(key({ altKey: true, code: "Digit2" }), { appTabKeys })).toEqual({
         type: "goto",
         index: 1,
       });
-      expect(tabCommand(key({ altKey: true, code: "Digit9" }), { desktop })).toEqual({
+      expect(tabCommand(key({ altKey: true, code: "Digit9" }), { appTabKeys })).toEqual({
         type: "last",
       });
     }
   });
 
   it("leaves the browser's own ⌘ shortcuts to the browser on the web", () => {
-    expect(tabCommand(key({ metaKey: true, code: "KeyT" }), { desktop: false })).toBeNull();
-    expect(tabCommand(key({ ctrlKey: true, code: "Tab" }), { desktop: false })).toBeNull();
+    expect(tabCommand(key({ metaKey: true, code: "KeyT" }), { appTabKeys: false })).toBeNull();
+    expect(tabCommand(key({ ctrlKey: true, code: "Tab" }), { appTabKeys: false })).toBeNull();
   });
 
   it("adds the familiar ones in the desktop app, but never ⌘W", () => {
-    const desktop = { desktop: true };
-    expect(tabCommand(key({ metaKey: true, code: "KeyT" }), desktop)).toEqual({ type: "new" });
-    expect(tabCommand(key({ metaKey: true, code: "KeyW" }), desktop)).toBeNull();
-    expect(tabCommand(key({ ctrlKey: true, code: "Tab", shiftKey: true }), desktop)).toEqual({
+    const app = { appTabKeys: true };
+    expect(tabCommand(key({ metaKey: true, code: "KeyT" }), app)).toEqual({ type: "new" });
+    expect(tabCommand(key({ metaKey: true, code: "KeyW" }), app)).toBeNull();
+    expect(tabCommand(key({ ctrlKey: true, code: "Tab", shiftKey: true }), app)).toEqual({
       type: "prev",
     });
-    expect(tabCommand(key({ metaKey: true, code: "Digit1" }), desktop)).toEqual({
+    expect(tabCommand(key({ metaKey: true, code: "Digit1" }), app)).toEqual({
       type: "goto",
       index: 0,
     });
   });
 
   it("does not steal ordinary typing or editor shortcuts", () => {
-    expect(tabCommand(key({ code: "KeyT" }), { desktop: true })).toBeNull();
-    expect(tabCommand(key({ metaKey: true, code: "KeyS" }), { desktop: true })).toBeNull();
+    expect(tabCommand(key({ code: "KeyT" }), { appTabKeys: true })).toBeNull();
+    expect(tabCommand(key({ metaKey: true, code: "KeyS" }), { appTabKeys: true })).toBeNull();
     expect(
-      tabCommand(key({ metaKey: true, altKey: true, code: "KeyT" }), { desktop: true }),
+      tabCommand(key({ metaKey: true, altKey: true, code: "KeyT" }), { appTabKeys: true }),
     ).toBeNull();
   });
 });

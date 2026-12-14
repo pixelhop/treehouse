@@ -53,7 +53,7 @@ async function choose({ plan, annual }: { plan: string; annual: boolean }) {
   error.value = null;
   try {
     const { url } = await api.startCheckout(props.workspaceId, plan as "grove" | "forest", annual);
-    openBillingUrl(url);
+    usePlatform().openBillingUrl(url);
   } catch {
     error.value = "Could not open checkout. Please try again.";
     busy.value = null;

@@ -75,7 +75,7 @@ const createMut = useMutation({
         // window stays where it is, so land in the new workspace — it explains
         // that it is waiting on payment and offers checkout again. In a browser
         // the page is already leaving, and navigating would cancel that.
-        if (openBillingUrl(url) === "external") {
+        if (usePlatform().openBillingUrl(url) === "external") {
           dialog.value = null;
           navigateTo(`/w/${w.id}`);
         }

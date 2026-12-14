@@ -14,7 +14,6 @@ import IconPeople from "~icons/solar/users-group-rounded-linear";
 import IconTab from "~icons/solar/window-frame-linear";
 import IconTrash from "~icons/solar/trash-bin-trash-linear";
 import IconUnlock from "~icons/solar/lock-keyhole-minimalistic-unlocked-linear";
-import { isDesktopShell } from "~/utils/runtimeSurface";
 import type { TreeNode } from "~/utils/treehouse";
 import { treeRowMenu, type TreeRowAction } from "~/utils/treeRowMenu";
 
@@ -57,7 +56,7 @@ const ICONS: Record<TreeRowAction, Component> = {
   delete: IconTrash,
 };
 
-const tabShortcut = isDesktopShell() ? "⌘-click" : "⌘/Ctrl-click";
+const tabShortcut = usePlatform().newTabClickLabel;
 const groups = computed(() => treeRowMenu({ ...props, tabShortcut }));
 
 /** A menu beside the row on a wide screen; a sheet with a scrim on a compact one. */

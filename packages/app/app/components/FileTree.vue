@@ -11,7 +11,6 @@ import type { VNode } from "vue";
 import IconFileText from "~icons/solar/file-text-linear";
 import { dropModeAt } from "~/composables/useFileTreeUi";
 import { appRouteFor } from "~/utils/markdownRefs";
-import { isDesktopShell } from "~/utils/runtimeSurface";
 import { openIntent } from "~/utils/tabs";
 import { rowMenuOnRightClick, type TreeRowAction } from "~/utils/treeRowMenu";
 import type { TreeNode } from "~/utils/treehouse";
@@ -295,7 +294,7 @@ function selectionIn(node: TreeNode): string | null {
 // click then does what it always did.
 const tabs = props.readonly || props.scope !== undefined ? null : useWorkspaceTabs();
 const rowReadonly = (node: TreeNode) => props.readonly || props.canWrite?.(node.path) === false;
-const inDesktopShell = isDesktopShell();
+const opensBrowserTabs = usePlatform().opensBrowserTabs;
 
 // A right-click opens the row menu wherever it has something to offer (see
 // rowMenuOnRightClick); elsewhere the browser's own menu shows.
@@ -631,7 +630,7 @@ const restoreTo = useRestoreTo();
     :at="menuAt"
     :editable="!rowReadonly(menuNode)"
     :can-open-tab="!!tabs?.canOpen.value"
-    :can-open-browser-tab="!!tabs && !inDesktopShell && !compact"
+    :can-open-browser-tab="!!tabs && opensBrowserTabs && !compact"
     :can-copy-link="!!tabs"
     :can-move-up="canMoveUp"
     :can-move-down="canMoveDown"

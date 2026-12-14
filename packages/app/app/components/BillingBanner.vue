@@ -61,7 +61,7 @@ async function manage() {
   busy.value = true;
   try {
     const { url } = await api.openBillingPortal(props.workspaceId);
-    openBillingUrl(url);
+    usePlatform().openBillingUrl(url);
   } catch {
     busy.value = false;
   }
