@@ -10,10 +10,10 @@
 // session regardless — so trusting a just-confirmed session for a minute
 // exposes nothing the server would hand over. The decision is utils/sessionGate.
 //
-// Sign-in is not a page of this layer. In a browser it is a route of the same
-// app; in the desktop app's bundled UI it is on the web app, so the redirect is
-// a full navigation there (see useWebApp). Either way `redirect` carries the
-// route the person was going to, and signing in lands them on it.
+// Sign-in is not a page of this layer: each app has its own (see useWebApp),
+// so the redirect is a route change to that app's sign-in page. Either way
+// `redirect` carries the route the person was going to, and signing in lands
+// them on it.
 import { sessionGate, storeHasUser } from "#workspace-ui/utils/sessionGate";
 
 let lastChecked = 0;
@@ -25,7 +25,7 @@ async function verifyNow(authClient: AuthClient, webApp: WebApp, redirect: strin
   const { data } = await authClient.getSession();
   if (!data) {
     return navigateTo(webApp.pageHref("/sign-in", { redirect }), {
-      external: webApp.pagesAreExternal,
+      external: webApp.isExternalPage("/sign-in"),
     });
   }
   lastChecked = Date.now();

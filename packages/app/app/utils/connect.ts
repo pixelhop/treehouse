@@ -101,16 +101,6 @@ export function parseLinkedFromHash(hash: string): LinkedWorkspace[] {
     .filter((v): v is LinkedWorkspace => v !== null && v.workspaceId.length > 0);
 }
 
-/** Matches MAX_NAME in packages/api/server/routes/api/workspaces/index.post.ts.
- * Capping lower here would silently truncate a name the server would have
- * accepted; capping higher would POST one it rejects. */
-const MAX_WORKSPACE_NAME = 100;
-
-/** A workspace name the API will accept: trimmed, non-empty, length-capped.
- * Returns null when there's nothing usable, so the caller can keep the button
- * disabled rather than POSTing a name the server will reject. */
-export function normalizeWorkspaceName(raw: string): string | null {
-  const trimmed = raw.trim().replace(/\s+/g, " ");
-  if (!trimmed) return null;
-  return trimmed.slice(0, MAX_WORKSPACE_NAME);
-}
+/** Shared with the desktop app's own workspace step, so it lives in the layer;
+ * re-exported here for the pages and tests that import it from this module. */
+export { normalizeWorkspaceName } from "workspace-ui/app/utils/workspaceName";

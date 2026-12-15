@@ -27,7 +27,7 @@ tags:
 
 ## Context
 
-The desktop app (`packages/desktop`) rendered the _deployed_ web app in an Electron window rather than bundling a second UI. Since 2026-12-14 the workspace itself is a bundled UI (`packages/desktop-ui`) served from a custom protocol; the web app's sign-in and onboarding pages still load in the same window. See "Amended 2026-12-14" below for what that changes. Remote content in a native shell is a privileged-escalation surface: anything the page can reach, a compromised or phished page can reach too. Separately, the shell's webview looks like "the browser" but is not — which broke the hero invite flow in a validated P0.
+The desktop app (`packages/desktop`) rendered the _deployed_ web app in an Electron window rather than bundling a second UI. Since 2026-12-14 the workspace itself is a bundled UI (`packages/desktop-ui`) served from a custom protocol, with its own sign-in, sign-up and forgot-password pages; onboarding (including its sign-in step) and the other web pages still load in the same window. See "Amended 2026-12-14" below for what that changes. Remote content in a native shell is a privileged-escalation surface: anything the page can reach, a compromised or phished page can reach too. Separately, the shell's webview looks like "the browser" but is not — which broke the hero invite flow in a validated P0.
 
 ## Guidance
 
@@ -75,16 +75,20 @@ The workspace window now shows two kinds of page:
   files and shipped in the app's resources). Every workspace route (`/w/…`,
   `/workspace`, `/dashboard`) is served from it. Main hands a navigation to one of
   those routes on the web origin over to the bundle (`handOffWorkspaceRoutes` in
-  `windows.ts`), which is how returning from sign-in or `/link` lands on the bundle.
-- **Web pages** from the web origin, as before: sign-in, sign-up, `/connect`, `/link`,
-  `/plans`, invites. The bundle sends people to them with ordinary navigations
-  (`useWebApp().goToPage`).
+  `windows.ts`), which is how returning from onboarding's sign-in or `/link` lands on
+  the bundle. The bundle also has its own `/sign-in`, `/sign-up` and `/forgot-password`
+  pages, for a session that ended or a sign-out; these sign in through the forwarder.
+- **Web pages** from the web origin, as before: onboarding's sign-in, `/connect`,
+  `/link`, `/plans`, invites, email verification and password reset. The bundle sends
+  people to them with ordinary navigations (`useWebApp().goToPage`); a route the bundle
+  does not have resolves to its catch-all page, which is marked as the web app's.
 
 The bundle cannot call the API itself: the session cookie is `SameSite=Lax` and the API
 trusts only the web origin. So `treehouse-app://app/api/*` is forwarded by the main
 process with `ses.fetch` on the workspace partition, which sends that partition's
-cookies. Signing in on the web pages signs the bundle in, and clearing the partition on
-sign-out signs it out. The cookie never reaches renderer code: `Set-Cookie`, and
+cookies. Signing in on the web pages signs the bundle in, and so does signing in on the
+bundle's own pages: the API's `Set-Cookie` lands in the partition's cookie jar. Clearing
+the partition on sign-out signs it out. The cookie never reaches renderer code: `Set-Cookie`, and
 better-auth's `set-auth-jwt` and `set-auth-token`, are stripped from forwarded responses
 (`forwarder.ts`). Main adds the trusted `Origin` to its own API requests in
 `webRequest.onBeforeSendHeaders`, not in the `ses.fetch` options, where it would turn
@@ -131,7 +135,7 @@ What it does not buy:
   navigation with 204 No Content, which Chromium does not commit, and main says what
   went wrong in a dialog (`isFailedNavigation`, `setFailedNavigationHandler`). The page
   never reloads, which matters when the server is down: a reload would find no session
-  and send the window to sign-in. Anything that still commits on
+  and send the window to the bundle's sign-in page. Anything that still commits on
   `treehouse-app://app/api/…` (`isBundleApiPage`), such as the guard's 403, is taken
   back to the page it came from.
 - **API redirects are refused, not followed and not passed on.** The forwarder asks
@@ -148,6 +152,15 @@ What it does not buy:
   stripped ones, because the bundle calls its own origin. On the web, CORS exposes only
   a few. The auth tokens are stripped for that reason; anything new and sensitive the
   API sends in a header needs adding to the list.
+- **Sign-in and sign-up response bodies carry a token.** better-auth answers
+  `sign-in/email` and `sign-up/email` with JSON that includes the new session's `token`
+  (the sign-up form reads it to tell "signed in" from "check your email"). The
+  forwarder passes bodies through unchanged, so script in the bundle's top frame sees
+  it. It is the session id without the cookie's signature, and the API has no bearer
+  plugin, so it does not authenticate a request on its own; but it is the same
+  session, and script that can sign in can already act as the user through the
+  forwarder. Enabling a plugin that accepts a bare session token (bearer) would make
+  this a credential that script can carry off the machine.
 
 Known limits of the bundled UI:
 
