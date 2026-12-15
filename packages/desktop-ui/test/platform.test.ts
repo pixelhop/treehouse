@@ -90,6 +90,48 @@ describe("bundledDesktopPlatform", () => {
     expect(bare.startFolderSetup).toBeNull();
   });
 
+  it("signs out through the app, then reads the session again", async () => {
+    const calls: string[] = [];
+    const signOut = vi.fn(async () => {
+      calls.push("app");
+      return true;
+    });
+    const steps = {
+      end: async () => {
+        calls.push("end");
+      },
+      reload: async () => {
+        calls.push("reload");
+      },
+    };
+    const signedOut = await bundledDesktopPlatform(config, {
+      ...bridge,
+      version: 3,
+      signOut,
+    }).signOut(steps);
+    expect(signedOut).toBe(true);
+    expect(calls).toEqual(["app", "reload"]);
+    calls.length = 0;
+    // Without the bridge there is nothing to stop syncing; the session still ends.
+    expect(await bundledDesktopPlatform(config, null).signOut(steps)).toBe(true);
+    expect(calls).toEqual(["end"]);
+  });
+
+  it("says the person is still signed in when the app could not sign out", async () => {
+    const reload = vi.fn(async () => {});
+    const end = vi.fn(async () => {});
+    const signOut = vi.fn(async () => false);
+    const signedOut = await bundledDesktopPlatform(config, {
+      ...bridge,
+      version: 3,
+      signOut,
+    }).signOut({ end, reload });
+    expect(signedOut).toBe(false);
+    // The page neither ends the session behind the app's back nor assumes it ended.
+    expect(end).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalled();
+  });
+
   it("opens billing in the system browser and stays put", () => {
     const open = vi.fn();
     vi.stubGlobal("window", { open });

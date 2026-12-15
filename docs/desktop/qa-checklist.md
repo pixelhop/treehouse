@@ -174,7 +174,8 @@ Exactly **one healthy daemon** must survive every combination.
 - ☐ **Quit (sync continues)** closes the UI but leaves the daemon running; **Pause
   syncing** stops engines.
 - ☐ Sign out → opening the workspace window **prompts for sign-in again** (partition
-  cleared) and local files are intact (AE2).
+  cleared) and local files are intact (AE2). Every folder shows **Paused**, and signing
+  in again as anyone leaves them paused until Re-authenticate or Resume Syncing.
 - ☐ **Show Logs in Finder** opens `~/Library/Logs/Treehouse/`, which holds `daemon.log`,
   `app.log` and (once the updater has run) `updater.log`. Double-clicking a `.log` opens
   it in Console.app.
@@ -405,6 +406,26 @@ need the packaged app, Finder or the Dock.
 - ☐ **Out-of-date server.** Against a server below the app's minimum level, the window
   shows "This server needs updating", naming the host. After the server is updated,
   **Try again** opens the workspace.
+- ☐ **Signing out in the window updates the menu bar.** Sign out from the sidebar's
+  account menu with a folder syncing. The window goes to sign-in at once, with no
+  prompt, and the menu bar then shows each folder as **Paused**. Sign out from a web
+  page in the window (an invite, `/plans`): a native dialog asks "Sign out of
+  Treehouse?" first. **Cancel** leaves the page signed in and the folders syncing;
+  **Sign Out** ends the same way as the sidebar's.
+- ☐ **A key that could not be revoked is reported.** With a folder whose key the app
+  cannot revoke (its `.treehouse/config.json` made unreadable, or the server refusing
+  the revocation), sign out from the window or the menu bar. A native dialog says
+  "Signed out, but some access keys are still active" and how many; after **OK** the
+  window is on sign-in and the folder is paused. The CDP harness sees the dialog only
+  through its mailbox, so check its wording, buttons and focus on a packaged build.
+- ☐ **A sign-out that could not finish says so.** This needs a failure arranged in the
+  app's own files (the links registry made unwritable), so it is rarely worth the
+  set-up: sign out from the window. A native dialog says "Couldn't sign out", and after
+  **OK** the window is still on the workspace, not on sign-in.
+- ☐ **No server, no sign-out.** Turn the network off with the workspace open, then
+  quit and reopen the app. The window shows "Can't reach Treehouse", naming the server,
+  not sign-in, and no folder is paused. Turn the network on and bring the window to
+  the front: it carries on to the workspace without a click.
 - ☐ **Two servers.** With folders linked on two servers and one server's workspace open,
   choosing a folder on the other server from the menubar replaces the window, and the
   workspace that opens loads its files (its requests go to its own server).

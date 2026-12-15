@@ -22,6 +22,7 @@ import {
 import { basename, friendlyType, prettyBytes, textStats } from "#workspace-ui/utils/format";
 import { baseContentType } from "#workspace-ui/utils/treehouse";
 import { MediaViewer, VIEWERS } from "#workspace-ui/utils/viewers";
+import { errorForPeople } from "#workspace-ui/utils/apiError";
 import { splitFrontMatter } from "#workspace-ui/utils/frontmatter";
 import type { FrontMatterData } from "#workspace-ui/utils/frontmatterData";
 import { loadFrontMatterData } from "#workspace-ui/utils/frontmatterFields";
@@ -312,7 +313,7 @@ async function openView(e: ChangeEvent) {
   try {
     viewText.value = await api.readFileVersion(props.workspaceId, props.entry.path, e.version);
   } catch (err) {
-    viewError.value = (err as Error).message ?? "Could not load this version";
+    viewError.value = errorForPeople(err, "This version couldn’t be opened.");
   } finally {
     viewLoading.value = false;
   }

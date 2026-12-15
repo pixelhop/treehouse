@@ -10,12 +10,17 @@
 // From relative paths and the layer's package name, not `~/` or `#workspace-ui/`:
 // this module is imported by plain unit tests, where the Nuxt aliases do not resolve.
 import { sentinelUrl } from "../utils/connect";
+import { signOutThroughBridge } from "workspace-ui/app/platform/signOut";
 import type { LocalFolderSync, Platform } from "workspace-ui/app/platform/types";
 
 /** The shape the shell's preload exposes as `window.treehouse`. Mirrors
  * packages/desktop/src/bridge.ts. */
 export interface TreehouseBridge extends LocalFolderSync {
   version: number;
+  /** Sign out of the app: stop syncing, revoke the folders' keys, end the
+   * session. Resolves whether it finished. Absent from a shell older than
+   * bridge version 3. */
+  signOut?: () => Promise<boolean>;
 }
 
 export function desktopShellPlatform(bridge: TreehouseBridge | null): Platform {
@@ -29,6 +34,10 @@ export function desktopShellPlatform(bridge: TreehouseBridge | null): Platform {
     startFolderSetup(workspaceId) {
       window.location.assign(sentinelUrl(window.location.origin, workspaceId));
     },
+
+    // The page in this window is the web app, but the session it holds is the
+    // window's, which the desktop app's folder keys were minted with.
+    signOut: (session) => signOutThroughBridge(bridge, session),
 
     offersDesktopApp: false,
     opensBrowserTabs: false,

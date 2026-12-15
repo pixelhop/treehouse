@@ -48,7 +48,8 @@ of that surface, and it is worth stating so nobody widens it casually:
 - **Read and request, never perform.** The page can read what is synced and ask for
   an action. Every mutation runs in the main process behind a native dialog the user
   answers. Compromising the page buys the ability to open a dialog, not to touch the
-  filesystem.
+  filesystem. `signOut` (see the 2026-12-15 amendment below) keeps to this for web
+  pages; only the bundled UI signs out without a dialog.
 - **No paths outward.** Only basenames cross. The page never learns the user's home
   directory or a folder's location.
 - **Ids are validated before use** (`isValidWorkspaceId`) — anything with a path
@@ -136,10 +137,10 @@ What it does not buy:
   back button on a line of text or JSON. So the forwarder answers a failed top-frame
   navigation with 204 No Content, which Chromium does not commit, and main says what
   went wrong in a dialog (`isFailedNavigation`, `setFailedNavigationHandler`). The page
-  never reloads, which matters when the server is down: a reload would find no session
-  and send the window to the bundle's sign-in page. Anything that still commits on
-  `treehouse-app://app/api/…` (`isBundleApiPage`), such as the guard's 403, is taken
-  back to the page it came from.
+  never reloads, which matters when the server is down: a reload could not check the
+  session and would put the window on the "Can't reach Treehouse" screen. Anything
+  that still commits on `treehouse-app://app/api/…` (`isBundleApiPage`), such as the
+  guard's 403, is taken back to the page it came from.
 - **API redirects are refused, not followed and not passed on.** The forwarder asks
   `ses.fetch` for `redirect: "error"`. Following a redirect would serve another
   origin's response as the bundle's own `/api`, which turns any open redirect on the
@@ -234,6 +235,56 @@ publishes and passes the person's answers back.
 The web app's own pages (`/connect`, `/connect/workspace`, `/link`, its sign-in) are
 unchanged, because shells released before this change still load them, and the CLI's
 device-code login still uses `/link?code=…`.
+
+**Amended 2026-12-15: signing out from the window.**
+
+Signing out from the workspace window used to end only the session. The folders kept
+syncing with keys the account that had just signed out still owned, so the next person
+at the computer was syncing into someone else's workspace. Signing out from the window
+now does what the menu bar's Sign Out does, through one function in main
+(`signOutOfApp` in `tray.ts`):
+
+1. Every folder is paused and its key revoked, while the session can still authorise
+   the revocation. A key that could not be revoked is reported in a native dialog
+   (`reportPartialSignOut`), and the menu bar is refreshed either way.
+2. The session is ended at the server (`POST /api/auth/sign-out` on the partition,
+   `endServerSession` in `signout.ts`). Before this, the menu bar's Sign Out only
+   cleared the partition, which left the session valid on the server until it expired.
+   If the server does not answer, the sign-out carries on and the failure is logged.
+3. The partition's storage is cleared, as before.
+
+The page reaches it through **`signOut()` on the bridge** (`BRIDGE_VERSION` 3), on the
+bundle and the web origin alike. Afterwards the page re-reads its session, forgets its
+open tabs and goes to sign-in. A shell older than version 3 has no `signOut`, and the
+web app then only ends the session, as it did before.
+
+Who asked decides what the request needs (`signOutRequester` in `bridge.ts`):
+
+- **The bundled UI signs out at once.** It is the app's own code, and its sidebar's
+  "Sign out" is the same control as the menu bar's, which has no confirmation either.
+- **A web page in the window is asked about in a native dialog** ("Sign out of
+  Treehouse?"), like every other request from a page. Sign-out acts on every folder the
+  app syncs, on every server: it pauses them all and revokes their keys with whatever
+  sessions the partition holds. Script on a page from one server can already end that
+  server's session and revoke that account's keys, but it has no hold on another
+  server's. Without the dialog, a compromised page from server A could stop the folders
+  that sync with server B. With it, the most the page can do is make the dialog appear,
+  and only one: a request made while another is under way joins it (`oneAtATime`).
+- **Anything else is refused** and logged as `[bridge] refused…`: another window, a
+  subframe (which gets no preload anyway), a page the bridge is not exposed on.
+
+The call takes no argument, and all that crosses back is whether the person is now
+signed out, so that a page whose sign-out was declined or failed partway stays where it
+is instead of showing sign-in to someone who is still signed in. Main reports a failure
+itself, in a "Couldn't sign out" dialog.
+
+**Amended 2026-12-15: a server that cannot be reached is not a sign-out.** The bundle's
+`auth` middleware used to read any failed session lookup as "no session" and send the
+window to sign-in, which in the desktop app looks like being signed out whenever the
+server or the connection is down. Now only the server's answer that there is no session
+counts as signed out (`readSessionAnswer` in `workspace-ui/app/utils/serverReach.ts`);
+a lookup that fails goes to `/unreachable`, which waits for the server and then
+carries on. Nothing about the partition or the keys changes while the server is down.
 
 ## Why This Matters
 

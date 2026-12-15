@@ -4,6 +4,10 @@ import type { Platform } from "workspace-ui/app/platform/types";
 export const browserPlatform: Platform = {
   localFolders: null,
   startFolderSetup: null,
+  signOut: async (session) => {
+    await session.end();
+    return true;
+  },
   offersDesktopApp: true,
   opensBrowserTabs: true,
   newTabClickLabel: "⌘/Ctrl-click",

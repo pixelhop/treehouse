@@ -99,6 +99,45 @@ function reportPartialSignOut(failedCount: number): void {
   });
 }
 
+/** Tell the user a sign-out stopped partway. Which steps ran is unknown (a
+ * folder's pause could not be saved, say), so the session and some folders may
+ * still be live: it must not look like a sign-out that worked. */
+function reportFailedSignOut(): void {
+  void dialog.showMessageBox({
+    type: "error",
+    title: "Treehouse",
+    message: "Couldn't sign out",
+    detail:
+      "Something went wrong before signing out finished, so you may still be signed in " +
+      "and your folders may still be syncing. Try signing out again.",
+  });
+}
+
+/**
+ * Sign out of the app: the menu bar's "Sign Out", and every sign-out control in
+ * the workspace window (through the bridge), so the two cannot drift. Resolves
+ * once the menu has been redrawn, with whether the sign-out finished; never
+ * rejects. One that did not finish is reported in a dialog, and the window's
+ * page is told so it does not go to sign-in.
+ *
+ * A partial sign-out (folders paused, but a key that couldn't be revoked is
+ * still LIVE on the server) must be visible. signout.ts only console.errors it,
+ * which nobody sees in a packaged app, and discarding the result here left the
+ * menubar looking like a clean sign-out.
+ */
+export async function signOutOfApp(): Promise<boolean> {
+  try {
+    const result = await signOut();
+    if (result.failedKeyIds.length > 0) reportPartialSignOut(result.failedKeyIds.length);
+    await refresh();
+    return true;
+  } catch (err) {
+    onActionError(err);
+    reportFailedSignOut();
+    return false;
+  }
+}
+
 function render(snapshot: StatusSnapshot): void {
   if (!tray || tray.isDestroyed()) return;
   const agg = aggregateState(snapshot.dirs);
@@ -346,20 +385,7 @@ function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
       },
     });
   }
-  items.push({
-    label: "Sign Out",
-    // A partial sign-out (folders paused, but a key that couldn't be revoked is
-    // still LIVE on the server) must be visible. signout.ts only console.errors it,
-    // which nobody sees in a packaged app, and discarding the result here left the
-    // menubar looking like a clean sign-out.
-    click: () =>
-      void signOut()
-        .then((result) => {
-          void refresh();
-          if (result.failedKeyIds.length > 0) reportPartialSignOut(result.failedKeyIds.length);
-        })
-        .catch(onActionError),
-  });
+  items.push({ label: "Sign Out", click: () => void signOutOfApp() });
   items.push({ type: "separator" });
   // The updater's state, as a clickable item. This is the app's ONLY self-update
   // affordance: there is no custom app menu, and the previous build surfaced

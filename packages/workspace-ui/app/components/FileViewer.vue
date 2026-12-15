@@ -6,6 +6,7 @@ import type { RefRewriteContext } from "#workspace-ui/utils/markdownRefs";
 import { dirOf } from "shared";
 import { viewerKind, type ViewerKind } from "#workspace-ui/utils/treehouse";
 import { fillsCanvas, VIEWERS } from "#workspace-ui/utils/viewers";
+import { errorForPeople } from "#workspace-ui/utils/apiError";
 import type { FileEntry } from "#workspace-ui/composables/useTreehouseApi";
 
 // `fileSource` is where the bytes come from and how other files are addressed —
@@ -120,7 +121,13 @@ const loading = computed(() => contentQuery.isPending.value && needsBody.value);
 // A full-bleed page has no reading column around it, so the placeholder brings
 // its own — the same one the column gives every other document.
 const loadingInset = computed(() => fillsCanvas(kind.value, props.mode));
-const error = computed(() => (contentQuery.error.value as Error | null)?.message ?? null);
+// Worded for people: never the request's own message, which names the method,
+// the internal address and the status line.
+const error = computed(() =>
+  contentQuery.error.value
+    ? errorForPeople(contentQuery.error.value, "This file couldn’t be opened.")
+    : null,
+);
 
 const view = computed(() =>
   renderedEntry.value
@@ -152,7 +159,7 @@ const view = computed(() =>
       v-if="loading"
       :class="loadingInset ? 'mx-auto max-w-3xl px-4 pt-6 sm:px-8 sm:pt-8' : ''"
     />
-    <div v-else-if="error" class="text-sm text-danger">Failed to load: {{ error }}</div>
+    <div v-else-if="error" class="text-sm text-danger">{{ error }}</div>
 
     <!-- Each kind's component and props come from its registry entry
          (utils/viewers.ts) and load on demand. Markdown renders through the

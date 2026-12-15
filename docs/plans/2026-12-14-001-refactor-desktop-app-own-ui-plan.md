@@ -200,9 +200,12 @@ chooses Re-authenticate, the confirmation names "Studio", the mint answers 403 a
 dialog says Ben's account doesn't have access to that workspace; Retry repeats it.
 If Ben is a member of "Studio" too, the mint succeeds and the folder now syncs as Ben.
 
-To decide: whether a sign-in that changes account is allowed while folders are linked,
-what it does to those folders (pause, unlink, keep), and whether Re-authenticate should
-name the account the folder was set up with.
+Signing out from the window now does what the tray's Sign Out does: every folder is
+paused and its key revoked, so the case above no longer depends on which control Ana
+used (see "Where the sign-out and unreachable-server follow-up landed"). What is left to decide: whether a sign-in that
+changes account is allowed while folders are linked, what it does to the paused folders
+(leave them paused, unlink them, or offer them to the new account), and whether
+Re-authenticate should name the account the folder was set up with.
 
 ### Open question: a key whose mint was never answered
 
@@ -281,6 +284,54 @@ Merge only once no supported shell loads the website for onboarding. Then remove
   a folder stops syncing with the daemon's usual error. The window shows the notice as
   soon as it loads a page. Covering them means a check in the main process and a
   decision about what set-up and the menu bar show for it; not built.
+
+## Where the sign-out and unreachable-server follow-up landed
+
+- **One sign-out.** The sidebar's Sign out, the web app's header, the "switch account"
+  link on a workspace the account cannot open, and the menu bar's Sign Out now do the
+  same thing in the desktop app: every folder is paused and its key revoked while the
+  session is still valid, the session is ended at the server, and the window's partition
+  is cleared. Main has one function for it (`signOutOfApp` in `packages/desktop/src/tray.ts`,
+  with the order in `sign-out-steps.ts`); the page reaches it through the bridge's
+  `signOut()` (`BRIDGE_VERSION` 3), from the bundle and from web pages in the window.
+  A key that could not be revoked is reported in the same native dialog as the menu
+  bar's, and the menu bar is refreshed either way. The page then re-reads its session,
+  forgets its open tabs and goes to sign-in. The bundle's sign-out has no confirmation,
+  like the menu bar's; one asked for by a web page in the window is confirmed in a native
+  dialog first, because sign-out stops the folders of every server the app syncs with
+  and a page from one server has no business doing that to another's unasked. A sign-out that
+  stopped partway (a folder's pause could not be saved, say) is reported in a
+  "Couldn't sign out" dialog, from the menu bar too, and the bridge answers false so
+  the page stays where it is.
+- **The menu bar's Sign Out ends the session at the server now.** Before, it cleared the
+  partition and left the session valid on the server until it expired. If the server
+  does not answer, sign-out carries on and logs it.
+- **The layer asks the platform.** `Platform.signOut(session)` takes "end the session"
+  and "re-read the session" and decides: a browser only ends it; the bundle and the web
+  app in a shell with `signOut` ask main and then re-read; the web app in an older shell
+  only ends it, as before. Components call `useSignOut()`. Who may ask for it, and
+  which requests need a dialog, is in the trust-model document's 2026-12-15 amendment.
+- **A server that can't be reached is not a sign-out.** The `auth` middleware and the
+  web app's landing redirect used to read a failed session lookup as "signed out". Now
+  only the server's answer of no session is (`readSessionAnswer` in
+  `workspace-ui/app/utils/serverReach.ts`, tested); anything else sends the person to
+  `/unreachable?to=<where they were going>`. The page uses the onboarding layout in
+  both apps, names the server's host, and its "Try again" (also run on the window's
+  `online` and `focus` events, with no polling) carries on when signed in, goes to
+  sign-in with the destination when the server says the session ended, and says it is
+  still waiting otherwise. With the compatibility check, "Try again" lands on
+  `/update-required` when the server answers that an update is needed, and the notice's
+  own "Try again" stays put while the server is down again.
+- **Errors people read.** The file viewer and a file's version preview show
+  `errorForPeople` (`workspace-ui/app/utils/apiError.ts`): a server message meant for
+  people, "Treehouse couldn't be reached…" for a failed connection or a 502, 503 or 504,
+  and otherwise a plain fallback, never the request line. Other places still show
+  `err.message` from `$fetch`: the trash, the activity feed, comments, MCP connections,
+  members, API keys, orphaned items, a file's restore and share controls, node access,
+  recovery and the local-folder section. They should move to the same helper.
+- **Not changed:** `/setup` still shows its own errors for a server that is down, and the
+  menu bar's Sign Out still leaves the window showing the workspace until the page
+  next checks its session.
 
 ## Costs accepted
 

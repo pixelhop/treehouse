@@ -33,6 +33,18 @@ export interface LocalFolderSync {
   revealFolder(workspaceId: string): Promise<void>;
 }
 
+/**
+ * The page's own half of signing out: the two things only the page's auth
+ * client can do. The surface decides which it needs.
+ */
+export interface SignOutSession {
+  /** End the session at the server, through the page's auth client. */
+  end(): Promise<void>;
+  /** Ask the server for the session again, so the page's own idea of who is
+   * signed in matches a session the surface ended without it. */
+  reload(): Promise<void>;
+}
+
 export interface Platform {
   /**
    * Folders on this computer that sync with a workspace.
@@ -53,6 +65,28 @@ export interface Platform {
    * sentinel URL that app watches for (packages/app/app/utils/connect.ts).
    */
   readonly startFolderSetup: ((workspaceId: string) => void) | null;
+
+  /**
+   * Sign the person out. Every sign-out control calls this, then forgets open
+   * tabs and goes to sign-in.
+   *
+   * Browser: `session.end()`. The bundled desktop UI, and the web app's pages in
+   * a desktop app whose bridge has `signOut` (bridge version 3): the bridge's
+   * `signOut`, which does what the menu bar's "Sign Out" does (asking the
+   * person first, in a dialog of its own, when a web page asked). The app pauses
+   * the folders it set up and revokes their keys while the session can still
+   * authenticate the revocations, ends the session at the server, clears the
+   * window's cookies and storage, says in a dialog if a key could not be
+   * revoked, and redraws the menu bar. Then `session.reload()`, so the page
+   * stops holding the user the app signed out. In an older desktop app, or on a
+   * page given no bridge: `session.end()`, as in a browser.
+   *
+   * Resolves whether the person is now signed out. False only in the desktop
+   * app, when the person declined or it could not finish (it says so in a
+   * dialog): the person is still signed in, so the caller leaves the page as it
+   * is.
+   */
+  signOut(session: SignOutSession): Promise<boolean>;
 
   /**
    * Whether a page should offer to install the desktop app.

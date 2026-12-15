@@ -8,6 +8,7 @@
 // one it calls.
 //
 // Relative imports only: plain unit tests load this file.
+import { signOutThroughBridge } from "workspace-ui/app/platform/signOut";
 import type { LocalFolderSync, Platform } from "workspace-ui/app/platform/types";
 import type { RendererConfig } from "shared/desktopRenderer";
 import type { OnboardingBridge } from "shared/desktopOnboarding";
@@ -19,6 +20,10 @@ export interface TreehouseBridge extends LocalFolderSync {
   /** The set-up screen's half of the set-up flow. Absent from a shell older than
    * bridge version 2. */
   onboarding?: OnboardingBridge;
+  /** Sign out of the app: stop syncing, revoke the folders' keys, end the
+   * session. Resolves whether it finished. Always present on this origin from
+   * bridge version 3. */
+  signOut?: () => Promise<boolean>;
 }
 
 export function bundledDesktopPlatform(
@@ -34,6 +39,9 @@ export function bundledDesktopPlatform(
           void bridge.connectFolder(workspaceId);
         }
       : null,
+    // Signing out here is signing out of the app, as the menu bar's "Sign Out"
+    // is: the folders stop syncing.
+    signOut: (session) => signOutThroughBridge(bridge, session),
     offersDesktopApp: false,
     // New windows are refused and only https links reach the system browser, so
     // a "tab" would not open at all.

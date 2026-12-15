@@ -3,7 +3,7 @@ title: How sync works
 description: What the sync engine does in the background, which files it skips, and how it protects your work when things go wrong.
 type: concept
 position: 2
-updated: 2026-10-30
+updated: 2026-12-15
 related:
   - /docs/files/conflicted-copies
   - /docs/files/private-files
@@ -15,7 +15,7 @@ A synced folder is a two-way copy of one workspace. Change a file on your comput
 
 ## It runs in the background
 
-Sync is done by a small background process, separate from the app. It starts when you log in to your computer and keeps running when no window is open. Quitting the desktop app doesn't stop it: the menu item even says **Quit (sync continues)**. To actually stop syncing, pause the folder or sign out (see [manage synced folders](/docs/desktop/manage-synced-folders)).
+Sync is done by a small background process, separate from the app. It starts when you log in to your computer and keeps running when no window is open. Quitting the desktop app doesn't stop it: the menu item even says **Quit (sync continues)**. To actually stop syncing, pause the folder or sign out, from the menu bar or the app window's account menu (see [manage synced folders](/docs/desktop/manage-synced-folders)).
 
 While it runs, it:
 

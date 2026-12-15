@@ -9,7 +9,9 @@
 //     ask for an action. Every action is then carried out by main-process code
 //     behind a native dialog the user has to answer. The bridge cannot move,
 //     unlink, or write anything by itself, so compromising the page buys you the
-//     ability to open a dialog — not to touch the filesystem.
+//     ability to open a dialog — not to touch the filesystem. `signOut` is
+//     behind a dialog too when a web page asks. Only the bundled UI, the app's
+//     own code, signs out without one, as the menu bar does (`signOutRequester`).
 //  2. **No paths outward.** `folderName` is a basename. The full path stays in
 //     the shell; the page never learns where the user's home directory is or what
 //     it is called.
@@ -31,6 +33,8 @@ export const BRIDGE_CHANNELS = {
   changeFolder: "treehouse:change-folder",
   /** Request: reveal the folder in Finder. */
   revealFolder: "treehouse:reveal-folder",
+  /** Request: sign out of the app, as the menu bar's "Sign Out" does. */
+  signOut: "treehouse:sign-out",
 } as const;
 
 /** What the page learns about one synced folder. Basename only — never a path. */
@@ -51,6 +55,10 @@ export interface TreehouseBridge {
   connectFolder(workspaceId: string): Promise<void>;
   changeFolder(workspaceId: string): Promise<void>;
   revealFolder(workspaceId: string): Promise<void>;
+  /** Sign out of the app. Takes nothing, and returns only whether it finished:
+   * what it does is fixed by main, which tells the person in its own dialog
+   * about a key it couldn't revoke or a sign-out it couldn't finish. */
+  signOut(): Promise<boolean>;
   /** The set-up flow. Present on the bundled UI only (`mayExposeOnboarding`). */
   readonly onboarding?: OnboardingBridge;
 }
@@ -71,8 +79,9 @@ export const ONBOARDING_CHANNELS = {
   confirmSync: "treehouse:onboarding-confirm-sync",
 } as const;
 
-/** Version 2 added the `onboarding` namespace, on the bundled UI only. */
-export const BRIDGE_VERSION = 2;
+/** Version 2 added the `onboarding` namespace, on the bundled UI only.
+ * Version 3 added `signOut`. */
+export const BRIDGE_VERSION = 3;
 
 /** The longest folder path a key limit may name. Generous; the server checks it. */
 const MAX_LIMIT_FOLDER_LENGTH = 1024;
@@ -110,6 +119,55 @@ export function isOnboardingSender(sender: {
   frameUrl: string;
 }): boolean {
   return sender.fromWorkspaceWindow && sender.isTopFrame && bundleOrigin(sender.frameUrl) !== null;
+}
+
+/** The origin of a frame's URL: the bundle's, an http(s) one, or null. */
+function frameOrigin(frameUrl: string): string | null {
+  const bundle = bundleOrigin(frameUrl);
+  if (bundle) return bundle;
+  try {
+    const origin = new URL(frameUrl).origin;
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Who is asking to sign out, which decides what the request needs.
+ *
+ * `"app"`: the bundled UI, the app's own code. It signs out at once, as the
+ * menu bar does. `"web"`: a web app page in the window (`mayExposeBridge`),
+ * which is remote content, so main asks the person first. Sign-out stops every
+ * folder the app syncs, on every server, and a page from one server must not
+ * be able to do that to another's without the person agreeing. `null`: anything
+ * else (another window, a subframe, a page given no bridge), which is refused.
+ *
+ * `appOrigin` is the web app origin the window was opened for, or null when
+ * there is no window.
+ */
+export function signOutRequester(
+  sender: { fromWorkspaceWindow: boolean; isTopFrame: boolean; frameUrl: string },
+  appOrigin: string | null,
+): "app" | "web" | null {
+  if (!sender.fromWorkspaceWindow || !sender.isTopFrame || appOrigin === null) return null;
+  const origin = frameOrigin(sender.frameUrl);
+  if (origin === null || !mayExposeBridge(origin, appOrigin)) return null;
+  return origin === BUNDLE_ORIGIN ? "app" : "web";
+}
+
+/**
+ * A runner that lets one run be under way at a time: a call made while one is
+ * joins it and gets its answer. Sign-out uses it, so a page that asks again
+ * while the first request waits on its dialog, or on the sign-out itself,
+ * raises no second dialog and starts no second sign-out.
+ */
+export function oneAtATime<T>(): (start: () => Promise<T>) => Promise<T> {
+  let underWay: Promise<T> | null = null;
+  return (start) =>
+    (underWay ??= start().finally(() => {
+      underWay = null;
+    }));
 }
 
 /** Whether the set-up namespace may be exposed to a page on this origin. */

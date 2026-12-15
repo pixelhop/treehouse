@@ -5,10 +5,9 @@ const year = new Date().getFullYear();
 const authClient = useAuthClient();
 const session = authClient.useSession();
 
-async function signOut() {
-  await authClient.signOut();
-  await navigateTo("/sign-in");
-}
+// The same sign-out as the workspace's: in the desktop app's window it also
+// stops the app's folders syncing.
+const signOut = useSignOut();
 </script>
 
 <template>
@@ -34,7 +33,7 @@ async function signOut() {
             <button
               type="button"
               class="rounded-md border border-border px-3 py-1.5 text-fg transition hover:bg-surface-2"
-              @click="signOut"
+              @click="signOut()"
             >
               Sign out
             </button>

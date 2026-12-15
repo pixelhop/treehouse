@@ -1,8 +1,14 @@
 import { basename } from "node:path";
 import { relocateFolder } from "cli/src/relocate";
 import { loadLinks } from "cli/src/links-store";
-import { dialog, ipcMain, shell } from "electron";
-import { BRIDGE_CHANNELS, type BridgeFolder, isValidWorkspaceId } from "./bridge";
+import { dialog, ipcMain, type IpcMainInvokeEvent, shell } from "electron";
+import {
+  BRIDGE_CHANNELS,
+  type BridgeFolder,
+  isValidWorkspaceId,
+  oneAtATime,
+  signOutRequester,
+} from "./bridge";
 import { promptForNewLocation } from "./relocate-prompt";
 
 // The main-process half of the bridge. The page can ASK for these; it cannot do
@@ -28,6 +34,49 @@ export interface BridgeActions {
   connectFolder(workspaceId: string): Promise<void>;
   /** Refresh the tray after the registry changes. */
   refresh(): Promise<void>;
+  /** Sign out of the app, as the menu bar's "Sign Out" does. Whether it finished. */
+  signOut(): Promise<boolean>;
+  /** The workspace window and the web app origin it was opened for, or null. */
+  workspaceWindow(): { webContents: Electron.WebContents; appOrigin: string } | null;
+}
+
+/** Where an IPC call came from: the frame's URL, and whether it is the top frame. */
+function senderFrame(e: IpcMainInvokeEvent): { frameUrl: string; isTopFrame: boolean } {
+  try {
+    const frame = e.senderFrame;
+    return frame ? { frameUrl: frame.url, isTopFrame: frame.parent === null } : NO_FRAME;
+  } catch {
+    // A frame that navigated away or was destroyed throws on access.
+    return NO_FRAME;
+  }
+}
+
+const NO_FRAME = { frameUrl: "", isTopFrame: false };
+
+/** Who sent a sign-out request: the app's own UI, a web page in the window, or
+ * neither (bridge.ts `signOutRequester`). */
+function signOutSender(e: IpcMainInvokeEvent, actions: BridgeActions): "app" | "web" | null {
+  const win = actions.workspaceWindow();
+  return signOutRequester(
+    { fromWorkspaceWindow: e.sender === win?.webContents, ...senderFrame(e) },
+    win?.appOrigin ?? null,
+  );
+}
+
+/** Ask the person whether to sign out, for a request that came from a web page. */
+async function confirmSignOut(): Promise<boolean> {
+  const { response } = await dialog.showMessageBox({
+    type: "question",
+    title: "Treehouse",
+    message: "Sign out of Treehouse?",
+    detail:
+      "Every folder this app syncs will stop syncing until you sign in again. " +
+      "Your files stay where they are.",
+    buttons: ["Sign Out", "Cancel"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return response === 0;
 }
 
 export function registerBridgeHandlers(actions: BridgeActions): void {
@@ -87,6 +136,25 @@ export function registerBridgeHandlers(actions: BridgeActions): void {
     }
     // Refresh either way: a partial move still changed the registry.
     await actions.refresh();
+  });
+
+  // REQUEST — sign out. The app's own UI signs out at once, as the menu bar
+  // does. A web page in the window is remote content, so it gets what every
+  // other request from a page gets: a native dialog the person answers. Anything
+  // else is refused. The page learns only whether the person is now signed out,
+  // so it stays put when they are not. A request made while one is under way
+  // joins it: no second dialog, no second sign-out.
+  const signOutOnce = oneAtATime<boolean>();
+  ipcMain.handle(BRIDGE_CHANNELS.signOut, async (e): Promise<boolean> => {
+    const from = signOutSender(e, actions);
+    if (from === null) {
+      console.warn("[bridge] refused a sign-out request from outside the workspace window");
+      return false;
+    }
+    return signOutOnce(async () => {
+      if (from === "web" && !(await confirmSignOut())) return false;
+      return actions.signOut();
+    });
   });
 
   // REQUEST — reveal in Finder. Read-only, but still resolved from the registry

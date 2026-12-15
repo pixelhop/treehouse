@@ -19,7 +19,13 @@ import {
   startOnboarding,
 } from "./onboarding/run";
 import { loadOnboarding, trustedOrigins } from "./onboarding/state";
-import { clickTrayItem, createTray, refresh as refreshTray, trayMenuEntries } from "./tray";
+import {
+  clickTrayItem,
+  createTray,
+  refresh as refreshTray,
+  signOutOfApp,
+  trayMenuEntries,
+} from "./tray";
 import { SHELL_VERSION } from "./security";
 import { isQuittingForUpdate, startAutoUpdate } from "./updater";
 import { registerOnboardingHandlers } from "./onboarding/screen";
@@ -276,6 +282,12 @@ async function bootstrap(): Promise<void> {
   registerBridgeHandlers({
     connectFolder: connectFolderFor,
     refresh: refreshTray,
+    signOut: signOutOfApp,
+    workspaceWindow: () => {
+      const win = getWorkspaceWindow();
+      const origins = getWorkspaceOrigins();
+      return win && origins ? { webContents: win.webContents, appOrigin: origins.app } : null;
+    },
   });
   registerOnboardingHandlers();
   startTray();
