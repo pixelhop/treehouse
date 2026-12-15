@@ -71,7 +71,7 @@ async function choose({ plan, annual }: { plan: string; annual: boolean }) {
   busy.value = plan;
   try {
     const { url } = await api.startCheckout(workspaceId, plan as "grove" | "forest", annual);
-    openBillingUrl(url);
+    usePlatform().openBillingUrl(url);
   } catch {
     // Billing being briefly unreachable must not trap someone on the step
     // between signing up and their files — the free option is still right there.

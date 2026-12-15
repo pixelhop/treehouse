@@ -11,7 +11,6 @@ import {
   type DetectedArch,
   type DetectedOS,
 } from "~/utils/desktopApp";
-import { sentinelUrl } from "~/utils/connect";
 
 // The web → folder hand-off (U7 / R6).
 //
@@ -30,16 +29,16 @@ const route = useRoute();
 
 const workspaceId = requestedWorkspaceId(route.query);
 
-// Inside the desktop app the whole premise of this page is already satisfied.
-// Client-only: SSR has no navigator, so it resolves after mount.
-const inShell = ref(false);
+// Inside the desktop app the whole premise of this page is already satisfied: it
+// can set up the folder itself. Client-only, so it resolves after mount.
+const canSetUpFolder = ref(false);
 const api = useTreehouseApi();
 const workspaceName = ref("");
 onMounted(async () => {
-  inShell.value = isDesktopShell();
+  canSetUpFolder.value = usePlatform().startFolderSetup !== null;
   // Just created in the app (see WorkspaceSwitcher): skip the offer and go straight
   // to the folder. The shell takes over the window, so this page is only a frame.
-  if (inShell.value && workspaceId && route.query.created === "1") connectFolder();
+  if (canSetUpFolder.value && workspaceId && route.query.created === "1") connectFolder();
   if (!workspaceId) return;
   try {
     workspaceName.value =
@@ -49,14 +48,11 @@ onMounted(async () => {
   }
 });
 
-/** Ask the shell to connect a folder for this workspace.
- *
- * A FULL document navigation, not navigateTo: the shell recognises this by
- * watching `will-navigate`, which client-side history changes do not fire. The
- * shell cancels the navigation and takes over, so this page stays put. */
+/** Ask the shell to connect a folder for this workspace. It takes over, so this
+ * page stays put. */
 function connectFolder() {
   if (!workspaceId) return;
-  window.location.assign(sentinelUrl(window.location.origin, workspaceId));
+  usePlatform().startFolderSetup?.(workspaceId);
 }
 
 const detectedOS: DetectedOS =
@@ -138,7 +134,7 @@ onMounted(async () => {
     <div class="mx-auto w-full max-w-xl px-6 py-12 sm:py-20">
       <!-- Already inside the desktop app: there is nothing to download, and the
            folder is connected from the menubar rather than from a web page. -->
-      <div v-if="inShell" class="reveal">
+      <div v-if="canSetUpFolder" class="reveal">
         <p class="text-sm font-medium tracking-wide text-accent uppercase">
           Your workspace is live
         </p>

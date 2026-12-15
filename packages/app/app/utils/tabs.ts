@@ -259,18 +259,19 @@ const DESKTOP_ONLY: Record<string, TabCommand> = {
  * page have them, so the web needs keys it can actually receive. Matched on
  * `code`, not `key`, because ⌥ turns letters into symbols on a Mac.
  *
- * The desktop shell additionally takes the familiar ⌘T, ⌘⇧[ / ⌘⇧], Ctrl-Tab
- * and ⌘1–9. Not ⌘W: the shell's own menu owns it (it closes the window), and a
- * menu accelerator fires before the page sees the key.
+ * Where the page receives them (`appTabKeys`, the desktop shell) it additionally
+ * takes the familiar ⌘T, ⌘⇧[ / ⌘⇧], Ctrl-Tab and ⌘1–9. Not ⌘W: the shell's own
+ * menu owns it (it closes the window), and a menu accelerator fires before the
+ * page sees the key.
  */
-export function tabCommand(e: KeyInput, opts: { desktop: boolean }): TabCommand | null {
+export function tabCommand(e: KeyInput, opts: { appTabKeys: boolean }): TabCommand | null {
   const c = chord(e);
   const digit = /^(alt|meta)\+([1-9])$/.exec(c);
-  if (digit && (digit[1] === "alt" || opts.desktop)) {
+  if (digit && (digit[1] === "alt" || opts.appTabKeys)) {
     const n = Number(digit[2]);
     return n === 9 ? { type: "last" } : { type: "goto", index: n - 1 };
   }
-  return EVERYWHERE[c] ?? (opts.desktop ? DESKTOP_ONLY[c] : undefined) ?? null;
+  return EVERYWHERE[c] ?? (opts.appTabKeys ? DESKTOP_ONLY[c] : undefined) ?? null;
 }
 
 /** Resolve next/prev/goto/last to a tab id, wrapping at the ends for next/prev. */

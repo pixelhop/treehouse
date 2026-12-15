@@ -2,7 +2,7 @@
 import type { WorkspaceInfo } from "~/composables/useTreehouseApi";
 import leafSprigUrl from "design/assets/motif/leaf-sprig.svg";
 import mascotFilesUrl from "design/assets/raster/mascot-files.webp";
-import { hashParam, sentinelUrl } from "~/utils/connect";
+import { hashParam } from "~/utils/connect";
 import { ancestorFolders } from "~/utils/treehouse";
 import {
   classifyArch,
@@ -52,14 +52,14 @@ const layoutName = appMode ? "onboarding" : "app";
 //
 // Gated on the SHELL, not on ?app=1. Anyone can put ?app=1 on a link; letting the
 // marker alone skip the code check would hand a phishing page a way past it.
-const inShell = ref(false);
+const codeIsOurs = ref(false);
 const folderName = ref<string | null>(null);
 onMounted(() => {
-  inShell.value = isDesktopShell();
+  codeIsOurs.value = usePlatform().generatesOwnDeviceCodes;
   folderName.value = hashParam(window.location.hash, "folder");
 });
 /** Show the short confirmation instead of the code check. */
-const shellConfirm = computed(() => inShell.value && appMode);
+const shellConfirm = computed(() => codeIsOurs.value && appMode);
 const copy = linkCopy(appMode);
 
 type Step = "install" | "run" | "approve" | "success";
@@ -353,7 +353,7 @@ const syncingNext = ref("");
  * will-navigate listener hears (a router push would not fire it). */
 function syncNext(workspaceId: string) {
   syncingNext.value = workspaceId;
-  window.location.assign(sentinelUrl(window.location.origin, workspaceId));
+  usePlatform().startFolderSetup?.(workspaceId);
 }
 </script>
 
