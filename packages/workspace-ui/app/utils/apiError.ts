@@ -1,12 +1,52 @@
 /**
  * The message an API error carries for people (the route's `statusMessage`),
+ * or null when it has none. A request made with `responseType: "text"` gets its
+ * error body as text, so a JSON body is read out of the string too.
+ */
+function serverMessage(error: unknown): string | null {
+  const data = (error as { data?: unknown } | null)?.data;
+  const body = typeof data === "string" ? parseJson(data) : data;
+  const message = (body as { statusMessage?: unknown } | null)?.statusMessage;
+  return typeof message === "string" && message ? message : null;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The message an API error carries for people (the route's `statusMessage`),
  * or `fallback` when it has none — a network failure, or a response that
  * isn't the API's own.
  */
 export function apiErrorMessage(error: unknown, fallback: string): string {
-  const message = (error as { data?: { statusMessage?: unknown } } | null)?.data?.statusMessage;
-  return typeof message === "string" && message ? message : fallback;
+  return serverMessage(error) ?? fallback;
 }
+
+/** What a person is told when no answer came back from the server. */
+export const CANT_REACH_SERVER =
+  "Treehouse couldn’t be reached. Check your connection, then try again.";
+
+/** Statuses that mean a gateway, not the API, answered: the server is out of reach. */
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
+
+/**
+ * What to show a person for a failed request. Never the error's own message,
+ * which for `$fetch` names the method, the internal address and the status
+ * line. The API's own message for people is kept; a request that got no answer,
+ * or only a gateway's, says the server couldn't be reached; anything else is
+ * `fallback`.
+ */
+export function errorForPeople(error: unknown, fallback: string): string {
+  const status = httpStatus(error);
+  if (!status || GATEWAY_STATUSES.has(status)) return CANT_REACH_SERVER;
+  return serverMessage(error) ?? fallback;
+}
+
 /** The HTTP status of a failed $fetch, whichever field this ofetch version sets. */
 export function httpStatus(err: unknown): number | undefined {
   const e = err as { status?: number; statusCode?: number } | null;

@@ -14,7 +14,14 @@
 // so the redirect is a route change to that app's sign-in page. Either way
 // `redirect` carries the route the person was going to, and signing in lands
 // them on it.
+//
+// Only the server answering that there is no session is a reason to sign in.
+// A lookup that got no answer (offline, the server down, a gateway's error,
+// the desktop app's forwarder saying it couldn't reach the server) goes to the
+// "can't reach the server" screen instead, which carries the route on in `to`.
+// The boundary is `askSession` in utils/serverReach.
 import { sessionGate, storeHasUser } from "#workspace-ui/utils/sessionGate";
+import { askSession, SERVER_UNREACHABLE, unreachableQuery } from "#workspace-ui/utils/serverReach";
 
 let lastChecked = 0;
 
@@ -22,8 +29,11 @@ type AuthClient = ReturnType<typeof useAuthClient>;
 type WebApp = ReturnType<typeof useWebApp>;
 
 async function verifyNow(authClient: AuthClient, webApp: WebApp, redirect: string) {
-  const { data } = await authClient.getSession();
-  if (!data) {
+  const answer = await askSession(() => authClient.getSession());
+  if (answer === "unreachable") {
+    return navigateTo({ path: SERVER_UNREACHABLE, query: unreachableQuery(redirect) });
+  }
+  if (answer === "signed-out") {
     return navigateTo(webApp.pageHref("/sign-in", { redirect }), {
       external: webApp.isExternalPage("/sign-in"),
     });
@@ -33,15 +43,14 @@ async function verifyNow(authClient: AuthClient, webApp: WebApp, redirect: strin
 
 function recheckInBackground(authClient: AuthClient, webApp: WebApp, redirect: string) {
   lastChecked = Date.now();
-  authClient
-    .getSession()
-    .then(({ data }) =>
-      data ? undefined : webApp.goToPage("/sign-in", { redirect }, { replace: true }),
-    )
-    .catch(() => {
-      // Offline or the API is down: not proof of being signed out.
-      lastChecked = 0;
-    });
+  void askSession(() => authClient.getSession()).then((answer) => {
+    if (answer === "signed-out") {
+      return webApp.goToPage("/sign-in", { redirect }, { replace: true });
+    }
+    // No answer is not proof of being signed out. The page stays, its own
+    // requests say what failed, and the next navigation asks again.
+    if (answer === "unreachable") lastChecked = 0;
+  });
 }
 
 export default defineNuxtRouteMiddleware((to) => {

@@ -4,7 +4,7 @@ navTitle: Your account
 description: Create an account, sign in and out, reset a forgotten password, and move between the workspaces you belong to.
 type: how-to
 position: 3
-updated: 2026-09-29
+updated: 2026-12-15
 related:
   - /docs/get-started/quickstart
   - /docs/sharing/customise-your-workspace
@@ -52,3 +52,7 @@ If you only need a new password, [resetting it](#reset-a-forgotten-password) wor
 ### The reset email hasn't arrived
 
 Check your spam folder, and that you entered the address you signed up with. If you signed up with GitHub or Google, sign in with that button instead.
+
+### The app says "Can't reach Treehouse"
+
+The app couldn't ask the server whether you're signed in, usually because your computer is offline or the server is down. You're still signed in. Once the connection is back, select **Try again**, or switch back to the window, and you carry on where you were. If your session ended in the meantime, you're asked to sign in and then taken back there.

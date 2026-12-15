@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
-import { apiErrorMessage, retryUnlessRefused, workspaceLoadFailure } from "../app/utils/apiError";
+import {
+  apiErrorMessage,
+  CANT_REACH_SERVER,
+  errorForPeople,
+  retryUnlessRefused,
+  workspaceLoadFailure,
+} from "../app/utils/apiError";
+
+/**
+ * A failed `$fetch` as ofetch 1.x builds it (probed): the message names the
+ * method, the address and the status; `data` is the parsed body, which is the
+ * raw text when the request asked for `responseType: "text"`.
+ */
+function fetchError(status: number | undefined, data: unknown, url = "treehouse-app://app/api/x") {
+  return Object.assign(new Error(`[GET] "${url}": ${status ?? "<no response>"}`), {
+    name: "FetchError",
+    status,
+    statusCode: status,
+    data,
+  });
+}
 
 describe("apiErrorMessage", () => {
   it("uses the API's own message", () => {
@@ -13,6 +33,49 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(null, "fallback")).toBe("fallback");
   });
 });
+describe("errorForPeople", () => {
+  const FALLBACK = "This file couldn’t be opened.";
+
+  it("keeps a message the API wrote for people, whether or not the body was parsed", () => {
+    const body = { error: true, statusCode: 403, statusMessage: "You can only view this folder" };
+    expect(errorForPeople(fetchError(403, body), FALLBACK)).toBe("You can only view this folder");
+    expect(errorForPeople(fetchError(409, JSON.stringify(body)), FALLBACK)).toBe(
+      "You can only view this folder",
+    );
+  });
+
+  it("says the server couldn't be reached when nothing answered", () => {
+    expect(errorForPeople(fetchError(undefined, undefined), FALLBACK)).toBe(CANT_REACH_SERVER);
+    expect(errorForPeople(new TypeError("Failed to fetch"), FALLBACK)).toBe(CANT_REACH_SERVER);
+  });
+
+  it("says so for a gateway's answer too, the desktop app's forwarder included", () => {
+    for (const status of [502, 503, 504]) {
+      expect(
+        errorForPeople(fetchError(status, "Treehouse couldn't reach the server."), FALLBACK),
+      ).toBe(CANT_REACH_SERVER);
+    }
+  });
+
+  it("falls back for an answer with no message of its own", () => {
+    expect(errorForPeople(fetchError(500, "<html>oops</html>"), FALLBACK)).toBe(FALLBACK);
+    expect(errorForPeople(fetchError(404, { statusCode: 404 }), FALLBACK)).toBe(FALLBACK);
+  });
+
+  it("never shows an address, a method or a status line", () => {
+    const url = "treehouse-app://app/api/workspaces/w/files/AGENTS.md";
+    for (const err of [
+      fetchError(502, "Treehouse couldn't reach the server.", url),
+      fetchError(undefined, undefined, url),
+      fetchError(500, "", url),
+      fetchError(404, "{not json", url),
+    ]) {
+      const shown = errorForPeople(err, FALLBACK);
+      expect(shown).not.toMatch(/treehouse-app:|\[GET\]|\b\d{3}\b|Bad Gateway/);
+    }
+  });
+});
+
 describe("workspaceLoadFailure", () => {
   it("says the person isn't a member, even over files already cached", () => {
     expect(workspaceLoadFailure({ status: 403 }, false)).toBe("no-access");

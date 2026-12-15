@@ -136,10 +136,10 @@ What it does not buy:
   back button on a line of text or JSON. So the forwarder answers a failed top-frame
   navigation with 204 No Content, which Chromium does not commit, and main says what
   went wrong in a dialog (`isFailedNavigation`, `setFailedNavigationHandler`). The page
-  never reloads, which matters when the server is down: a reload would find no session
-  and send the window to the bundle's sign-in page. Anything that still commits on
-  `treehouse-app://app/api/…` (`isBundleApiPage`), such as the guard's 403, is taken
-  back to the page it came from.
+  never reloads, which matters when the server is down: a reload could not check the
+  session and would put the window on the "Can't reach Treehouse" screen. Anything
+  that still commits on `treehouse-app://app/api/…` (`isBundleApiPage`), such as the
+  guard's 403, is taken back to the page it came from.
 - **API redirects are refused, not followed and not passed on.** The forwarder asks
   `ses.fetch` for `redirect: "error"`. Following a redirect would serve another
   origin's response as the bundle's own `/api`, which turns any open redirect on the
@@ -234,6 +234,14 @@ publishes and passes the person's answers back.
 The web app's own pages (`/connect`, `/connect/workspace`, `/link`, its sign-in) are
 unchanged, because shells released before this change still load them, and the CLI's
 device-code login still uses `/link?code=…`.
+
+**Amended 2026-12-15: a server that cannot be reached is not a sign-out.** The bundle's
+`auth` middleware used to read any failed session lookup as "no session" and send the
+window to sign-in, which in the desktop app looks like being signed out whenever the
+server or the connection is down. Now only the server's answer that there is no session
+counts as signed out (`readSessionAnswer` in `workspace-ui/app/utils/serverReach.ts`);
+a lookup that fails goes to `/unreachable`, which waits for the server and then
+carries on. Nothing about the partition or the keys changes while the server is down.
 
 ## Why This Matters
 

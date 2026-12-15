@@ -405,6 +405,10 @@ need the packaged app, Finder or the Dock.
 - ☐ **Out-of-date server.** Against a server below the app's minimum level, the window
   shows "This server needs updating", naming the host. After the server is updated,
   **Try again** opens the workspace.
+- ☐ **No server, no sign-out.** Turn the network off with the workspace open, then
+  quit and reopen the app. The window shows "Can't reach Treehouse", naming the server,
+  not sign-in, and no folder is paused. Turn the network on and bring the window to
+  the front: it carries on to the workspace without a click.
 - ☐ **Two servers.** With folders linked on two servers and one server's workspace open,
   choosing a folder on the other server from the menubar replaces the window, and the
   workspace that opens loads its files (its requests go to its own server).
