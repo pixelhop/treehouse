@@ -397,6 +397,14 @@ need the packaged app, Finder or the Dock.
 - ☐ **Billing and external links** open in the default browser, not in the app window.
 - ☐ **Self-hosted server.** Against a self-hosted instance the bundle signs in and its
   links and API-keys snippets name that instance, not trytree.house.
+- ☐ **Out-of-date app.** Against a server whose `/api/health` reports a `minClient`
+  above the app's level, the window shows "Update Treehouse to carry on", naming the
+  server's host and pointing at the update item in the menubar menu. That item, whatever
+  its label then says ("Up to date (…)", "Check for Updates…", "Restart to update to …"),
+  installs the new version, and after the restart the workspace opens.
+- ☐ **Out-of-date server.** Against a server below the app's minimum level, the window
+  shows "This server needs updating", naming the host. After the server is updated,
+  **Try again** opens the workspace.
 - ☐ **Two servers.** With folders linked on two servers and one server's workspace open,
   choosing a folder on the other server from the menubar replaces the window, and the
   workspace that opens loads its files (its requests go to its own server).

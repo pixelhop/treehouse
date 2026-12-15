@@ -38,7 +38,8 @@ can do, and each app supplies an implementation.
    pages first, then onboarding itself. Both implemented; see "Where step 4 landed"
    below.
 5. **Server compatibility check.** The app tells an out-of-date app or server apart
-   from a broken one, and says which to update.
+   from a broken one, and says which to update. Implemented; see "Where step 5
+   landed" below.
 6. **Remove the shell-only web pages.** Merge only after the new desktop build has
    replaced the old shells, which still load the website until they update.
 
@@ -237,8 +238,53 @@ Merge only once no supported shell loads the website for onboarding. Then remove
   returns to a workspace route by navigation by then.
 - Check `isAppMode`, `?app=1` and `connect/chosen` have no readers left.
 
+## Where step 5 landed
+
+- **The levels** live in `packages/shared/compat.ts` (`shared/compat`): four whole
+  numbers and `judgeCompat`. The server reads `SERVER_COMPAT_LEVEL` and
+  `MIN_CLIENT_COMPAT_LEVEL`; the app reads `CLIENT_COMPAT_LEVEL` and
+  `MIN_SERVER_COMPAT_LEVEL`. Each build bakes in its own copy, so a change takes effect
+  only in the server or app built from it. All start at 1, except `MIN_SERVER` at 0,
+  which is a server from before the handshake. Every self-hosted server today is one, and
+  they work, so nothing is refused yet.
+- **The server** adds `compat: { level, minClient }` to `GET /api/health`. Nothing else
+  changes on the server.
+- **The app** (`packages/desktop-ui` only) asks `/api/health` through the forwarder
+  (`useServerCompat`, `utils/compat.ts`) until the server has answered, then not again in
+  that app load. While there is no answer, each navigation asks again, one question at a
+  time, so an app opened with no connection finds out once the server is back. An answer without a usable
+  `compat` block reads as level 0 with no minimum. A request that fails (offline,
+  timed out, a 5xx, not JSON) is not a compatibility problem and leaves the verdict as it
+  was, so a server that is merely down still produces the errors it produced before, and
+  "Try again" pressed while offline keeps the notice.
+- **Where it shows.** A global route middleware sends every route, `/setup` and the
+  sign-in pages included, to `/update-required` while the verdict is "update-app" or
+  "update-server", and sends that page back to where the person was going (its `to`, a
+  path in the bundle) or `/workspace` once it is "ok". The page uses the onboarding
+  layout and `OnboardingStep`, names the server's host, points at the update
+  item in the menu bar icon's menu for an old app (not by its label, which changes with
+  the updater's state), and says whoever runs the server has to
+  update it for an old server. "Try again" asks once more.
+- **Waiting rule.** The first navigation of an app load waits for the answer for at
+  most 800 ms (`FIRST_ANSWER_WAIT_MS`). Later navigations never wait. An answer that
+  arrives after that moves the window when it lands, so on a slow server the workspace
+  can show for a moment before the notice replaces it.
+- **Checked in the real app** against the local stack: the normal case, a server asking
+  for a newer app, an app asking for a newer server, a server with no `compat` block,
+  and a server that is down (the bundle's sign-in page, as before this step). The web app
+  does not check: it deploys with its server.
+- Not covered: any negotiation beyond the two numbers, and every API call made outside
+  the bundle. Those are the sync daemon's, the CLI's and the main process's own, which
+  include the calls set-up makes before it shows its first page (is anyone signed in,
+  which workspaces, minting the key). If a server stops serving one of those to an old
+  app, set-up fails with its usual "didn't finish" dialog instead of the notice, and
+  a folder stops syncing with the daemon's usual error. The window shows the notice as
+  soon as it loads a page. Covering them means a check in the main process and a
+  decision about what set-up and the menu bar show for it; not built.
+
 ## Costs accepted
 
 - UI fixes reach desktop users through auto-update rather than on deploy.
-- A bundled UI must work with a newer hosted API and with whatever a self-hoster runs,
-  which is what PR 5 addresses.
+- A bundled UI must work with a newer hosted API and with whatever a self-hoster runs.
+  Step 5 makes a mismatch visible; keeping old apps working is still each API change's
+  job, and the levels say when it has stopped.

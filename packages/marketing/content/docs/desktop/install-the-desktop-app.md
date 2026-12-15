@@ -62,6 +62,14 @@ Something went wrong partway through, often a network problem. Select **Retry** 
 
 You're signed in to the app with an account that isn't a member of the workspace. Accept the workspace's invite with this account first, or sign in with the account that was invited.
 
+### The app says "Update Treehouse to carry on"
+
+The server you're connected to needs a newer version of the app. Select the Treehouse icon in the menu bar and choose the update item in its menu. It checks for a new version, or reads **Restart to update to** followed by the version when one has already downloaded. Restart the app when the update is ready.
+
+### The app says "This server needs updating"
+
+The server you're connected to runs an older version of Treehouse than the app needs. This happens with a server someone runs themselves. Ask whoever runs it to update it, then select **Try again**.
+
 ### The app won't open on my Mac
 
 Your Mac probably has an Intel chip, or runs a macOS older than 13 Ventura. The desktop app doesn't support Intel Macs yet, so use the web app there. On an older macOS, update it with **Software Update** or use the web app.
