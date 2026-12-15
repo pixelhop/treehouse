@@ -3,7 +3,8 @@
 //
 // better-auth's client answers `getSession()` in three ways (probed against
 // 1.7): a session, `{ data: null, error: null }` when the server says there is
-// none, and `{ data: null, error: { status } }` when the request got an HTTP
+// none (it hands back whatever JSON a 200 carried, so a proxy's own JSON
+// arrives as `data` too), and `{ data: null, error: { status } }` when the request got an HTTP
 // error, which includes the desktop app's forwarder answering 502 because the
 // server gave no response. A request that gets no response at all in a browser
 // rejects. Only the server's own answer that there is no session signs a person
@@ -34,9 +35,10 @@ function answerForError(status: number | undefined): SessionAnswer {
 /** An answer the server gave: a user, nobody, or a body that is not the API's. */
 function answerForData(data: unknown): SessionAnswer {
   if (data === null || data === undefined) return "signed-out";
-  // A captive portal or a proxy answers with a page, which arrives as a string.
-  if (typeof data !== "object") return "unreachable";
-  return (data as { user?: unknown }).user ? "signed-in" : "signed-out";
+  // A captive portal or a proxy answers with its own page or JSON. The API's
+  // answer always has a `user` field; anything without one is not its answer.
+  if (typeof data !== "object" || !("user" in data)) return "unreachable";
+  return data.user ? "signed-in" : "signed-out";
 }
 
 /** Read what `getSession()` resolved with. */

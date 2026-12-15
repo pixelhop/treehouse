@@ -33,8 +33,8 @@ export interface BridgeActions {
   connectFolder(workspaceId: string): Promise<void>;
   /** Refresh the tray after the registry changes. */
   refresh(): Promise<void>;
-  /** Sign out of the app, as the menu bar's "Sign Out" does. */
-  signOut(): Promise<void>;
+  /** Sign out of the app, as the menu bar's "Sign Out" does. Whether it finished. */
+  signOut(): Promise<boolean>;
   /** The workspace window and the web app origin it was opened for, or null. */
   workspaceWindow(): { webContents: Electron.WebContents; appOrigin: string } | null;
 }
@@ -115,7 +115,8 @@ export function registerBridgeHandlers(actions: BridgeActions): void {
   // page, and what it does is what script on these pages could already do with
   // the session (end it, revoke the folders' keys), plus pausing the folders. It
   // is still held to the window's top frame on a page that is given the bridge.
-  ipcMain.handle(BRIDGE_CHANNELS.signOut, async (e) => {
+  // The page learns only whether it finished, so it stays put when it did not.
+  ipcMain.handle(BRIDGE_CHANNELS.signOut, async (e): Promise<boolean> => {
     const win = actions.workspaceWindow();
     const ok = isWorkspacePageSender(
       { fromWorkspaceWindow: e.sender === win?.webContents, ...senderFrame(e) },
@@ -123,9 +124,9 @@ export function registerBridgeHandlers(actions: BridgeActions): void {
     );
     if (!ok) {
       console.warn("[bridge] refused a sign-out request from outside the workspace window");
-      return;
+      return false;
     }
-    await actions.signOut();
+    return actions.signOut();
   });
 
   // REQUEST — reveal in Finder. Read-only, but still resolved from the registry

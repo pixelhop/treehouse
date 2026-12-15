@@ -37,14 +37,16 @@ const GATEWAY_STATUSES = new Set([502, 503, 504]);
 /**
  * What to show a person for a failed request. Never the error's own message,
  * which for `$fetch` names the method, the internal address and the status
- * line. The API's own message for people is kept; a request that got no answer,
- * or only a gateway's, says the server couldn't be reached; anything else is
- * `fallback`.
+ * line. The API's own message for people is kept, whatever the status: the API
+ * answers 502 itself when a file's bytes are missing. Without one, a request
+ * that got no answer, or only a gateway's, says the server couldn't be reached;
+ * anything else is `fallback`.
  */
 export function errorForPeople(error: unknown, fallback: string): string {
+  const message = serverMessage(error);
+  if (message) return message;
   const status = httpStatus(error);
-  if (!status || GATEWAY_STATUSES.has(status)) return CANT_REACH_SERVER;
-  return serverMessage(error) ?? fallback;
+  return !status || GATEWAY_STATUSES.has(status) ? CANT_REACH_SERVER : fallback;
 }
 
 /** The HTTP status of a failed $fetch, whichever field this ofetch version sets. */

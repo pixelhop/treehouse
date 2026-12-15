@@ -416,6 +416,10 @@ need the packaged app, Finder or the Dock.
   "Signed out, but some access keys are still active" and how many; after **OK** the
   window is on sign-in and the folder is paused. The CDP harness sees the dialog only
   through its mailbox, so check its wording, buttons and focus on a packaged build.
+- ☐ **A sign-out that could not finish says so.** This needs a failure arranged in the
+  app's own files (the links registry made unwritable), so it is rarely worth the
+  set-up: sign out from the window. A native dialog says "Couldn't sign out", and after
+  **OK** the window is still on the workspace, not on sign-in.
 - ☐ **No server, no sign-out.** Turn the network off with the workspace open, then
   quit and reopen the app. The window shows "Can't reach Treehouse", naming the server,
   not sign-in, and no folder is paused. Turn the network on and bring the window to

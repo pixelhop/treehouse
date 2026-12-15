@@ -21,8 +21,9 @@ export interface TreehouseBridge extends LocalFolderSync {
    * bridge version 2. */
   onboarding?: OnboardingBridge;
   /** Sign out of the app: stop syncing, revoke the folders' keys, end the
-   * session. Always present on this origin from bridge version 3. */
-  signOut?: () => Promise<void>;
+   * session. Resolves whether it finished. Always present on this origin from
+   * bridge version 3. */
+  signOut?: () => Promise<boolean>;
 }
 
 export function bundledDesktopPlatform(

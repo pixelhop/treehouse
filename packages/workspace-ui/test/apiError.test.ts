@@ -44,6 +44,15 @@ describe("errorForPeople", () => {
     );
   });
 
+  it("keeps the API's own message on a gateway status too", () => {
+    // The API answers 502 itself when a version's bytes are missing.
+    const body = { error: true, statusCode: 502, statusMessage: "Blob missing for version" };
+    expect(errorForPeople(fetchError(502, body), FALLBACK)).toBe("Blob missing for version");
+    expect(errorForPeople(fetchError(502, JSON.stringify(body)), FALLBACK)).toBe(
+      "Blob missing for version",
+    );
+  });
+
   it("says the server couldn't be reached when nothing answered", () => {
     expect(errorForPeople(fetchError(undefined, undefined), FALLBACK)).toBe(CANT_REACH_SERVER);
     expect(errorForPeople(new TypeError("Failed to fetch"), FALLBACK)).toBe(CANT_REACH_SERVER);

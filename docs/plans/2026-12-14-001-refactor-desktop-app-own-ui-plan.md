@@ -296,7 +296,10 @@ Merge only once no supported shell loads the website for onboarding. Then remove
   `signOut()` (`BRIDGE_VERSION` 3), from the bundle and from web pages in the window.
   A key that could not be revoked is reported in the same native dialog as the menu
   bar's, and the menu bar is refreshed either way. The page then re-reads its session,
-  forgets its open tabs and goes to sign-in, with no confirmation.
+  forgets its open tabs and goes to sign-in, with no confirmation. A sign-out that
+  stopped partway (a folder's pause could not be saved, say) is reported in a
+  "Couldn't sign out" dialog, from the menu bar too, and the bridge answers false so
+  the page stays where it is.
 - **The menu bar's Sign Out ends the session at the server now.** Before, it cleared the
   partition and left the session valid on the server until it expired. If the server
   does not answer, sign-out carries on and logs it.

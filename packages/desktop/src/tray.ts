@@ -99,23 +99,42 @@ function reportPartialSignOut(failedCount: number): void {
   });
 }
 
+/** Tell the user a sign-out stopped partway. Which steps ran is unknown (a
+ * folder's pause could not be saved, say), so the session and some folders may
+ * still be live: it must not look like a sign-out that worked. */
+function reportFailedSignOut(): void {
+  void dialog.showMessageBox({
+    type: "error",
+    title: "Treehouse",
+    message: "Couldn't sign out",
+    detail:
+      "Something went wrong before signing out finished, so you may still be signed in " +
+      "and your folders may still be syncing. Try signing out again.",
+  });
+}
+
 /**
  * Sign out of the app: the menu bar's "Sign Out", and every sign-out control in
  * the workspace window (through the bridge), so the two cannot drift. Resolves
- * once it is done and the menu has been redrawn; never rejects.
+ * once the menu has been redrawn, with whether the sign-out finished; never
+ * rejects. One that did not finish is reported in a dialog, and the window's
+ * page is told so it does not go to sign-in.
  *
  * A partial sign-out (folders paused, but a key that couldn't be revoked is
  * still LIVE on the server) must be visible. signout.ts only console.errors it,
  * which nobody sees in a packaged app, and discarding the result here left the
  * menubar looking like a clean sign-out.
  */
-export async function signOutOfApp(): Promise<void> {
+export async function signOutOfApp(): Promise<boolean> {
   try {
     const result = await signOut();
     if (result.failedKeyIds.length > 0) reportPartialSignOut(result.failedKeyIds.length);
     await refresh();
+    return true;
   } catch (err) {
     onActionError(err);
+    reportFailedSignOut();
+    return false;
   }
 }
 

@@ -24,9 +24,13 @@ export function useSignOut() {
     },
   };
 
-  /** Sign out, then go to sign-in, carrying `redirect` when given. */
+  /**
+   * Sign out, then go to sign-in, carrying `redirect` when given. When the
+   * desktop app could not sign out, the person is still signed in and has been
+   * told so, and the page stays as it is.
+   */
   return async function signOut(redirect?: string) {
-    await platform.signOut(session);
+    if (!(await platform.signOut(session))) return;
     tabs.forget();
     await webApp.goToPage("/sign-in", redirect ? { redirect } : undefined);
   };

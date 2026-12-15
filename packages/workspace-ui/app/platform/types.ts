@@ -79,8 +79,12 @@ export interface Platform {
    * revoked, and redraws the menu bar. Then `session.reload()`, so the page
    * stops holding the user the app signed out. In an older desktop app, or on a
    * page given no bridge: `session.end()`, as in a browser.
+   *
+   * Resolves whether the person is now signed out. False only in the desktop
+   * app, when it could not finish (it says so in a dialog): the person is still
+   * signed in, so the caller leaves the page as it is.
    */
-  signOut(session: SignOutSession): Promise<void>;
+  signOut(session: SignOutSession): Promise<boolean>;
 
   /**
    * Whether a page should offer to install the desktop app.

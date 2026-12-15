@@ -63,7 +63,7 @@ if (appOrigin !== null && mayExposeBridge(window.location.origin, appOrigin)) {
       ipcRenderer.invoke(BRIDGE_CHANNELS.changeFolder, workspaceId),
     revealFolder: (workspaceId: string): Promise<void> =>
       ipcRenderer.invoke(BRIDGE_CHANNELS.revealFolder, workspaceId),
-    signOut: (): Promise<void> => ipcRenderer.invoke(BRIDGE_CHANNELS.signOut),
+    signOut: (): Promise<boolean> => ipcRenderer.invoke(BRIDGE_CHANNELS.signOut),
     ...(mayExposeOnboarding(window.location.origin) ? { onboarding } : {}),
   } satisfies TreehouseBridge);
 }

@@ -266,8 +266,10 @@ that does not widen what a compromised page can do:
   `/api/keys`, which already stops every folder. What the bridge adds is pausing this
   computer's folders: a local change, undone from the menu bar (Resume Syncing, or
   Re-authenticate for a folder whose key was revoked), that moves no file and reads no
-  path. Nothing crosses back: the call returns nothing and takes
-  no argument.
+  path. The call takes no argument, and all that crosses back is whether the sign-out
+  finished, so that a page whose sign-out failed partway stays where it is instead of
+  showing sign-in to someone who is still signed in. Main reports that failure itself,
+  in a "Couldn't sign out" dialog.
 - **No dialog, on purpose.** Signing out is something people do often and expect to be
   immediate, it is never destructive, and a confirmation would sit between a person
   and the safe choice on a shared computer.

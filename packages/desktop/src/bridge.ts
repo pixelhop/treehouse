@@ -56,10 +56,10 @@ export interface TreehouseBridge {
   connectFolder(workspaceId: string): Promise<void>;
   changeFolder(workspaceId: string): Promise<void>;
   revealFolder(workspaceId: string): Promise<void>;
-  /** Sign out of the app. Takes nothing and returns nothing: what it does is
-   * fixed by main, and it tells the person about a key it couldn't revoke in
-   * its own dialog. */
-  signOut(): Promise<void>;
+  /** Sign out of the app. Takes nothing, and returns only whether it finished:
+   * what it does is fixed by main, which tells the person in its own dialog
+   * about a key it couldn't revoke or a sign-out it couldn't finish. */
+  signOut(): Promise<boolean>;
   /** The set-up flow. Present on the bundled UI only (`mayExposeOnboarding`). */
   readonly onboarding?: OnboardingBridge;
 }

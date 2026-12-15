@@ -37,6 +37,13 @@ describe("readSessionAnswer", () => {
     expect(readSessionAnswer({ data: null, error: { status: 401 } })).toBe("signed-out");
   });
 
+  it("is unreachable when a 200 carries JSON that is not the API's answer", () => {
+    // A proxy's maintenance response: better-auth hands the body back unchanged.
+    for (const data of [{}, [], { message: "Down for maintenance" }]) {
+      expect(readSessionAnswer({ data, error: null }), JSON.stringify(data)).toBe("unreachable");
+    }
+  });
+
   it("is unreachable for a gateway's answer, the app's forwarder included", () => {
     // 502 is the desktop app's "Treehouse couldn't reach the server.", 503 its
     // "not connected to a server yet"; 504 a proxy that gave up.

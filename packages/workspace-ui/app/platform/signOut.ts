@@ -12,12 +12,19 @@ import type { SignOutSession } from "./types";
  * The app ends the server session itself, after revoking the folders' keys with
  * it, so the page must not end it first: the revocations would be refused. The
  * page's auth client did not see that happen, so it reads the session again.
+ *
+ * Resolves false when the app could not sign out (it has said so in a dialog of
+ * its own): the person is still signed in and the page should stay.
  */
 export async function signOutThroughBridge(
-  bridge: { signOut?: () => Promise<void> } | null,
+  bridge: { signOut?: () => Promise<boolean> } | null,
   session: SignOutSession,
-): Promise<void> {
-  if (!bridge?.signOut) return session.end();
-  await bridge.signOut();
+): Promise<boolean> {
+  if (!bridge?.signOut) {
+    await session.end();
+    return true;
+  }
+  const signedOut = await bridge.signOut();
   await session.reload();
+  return signedOut;
 }

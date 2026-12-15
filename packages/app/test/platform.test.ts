@@ -131,7 +131,7 @@ describe("signing out", () => {
 
   it("a browser ends the session and nothing else", async () => {
     const { calls, steps } = session();
-    await resolvePlatform({ userAgent: CHROME, bridge }).signOut(steps);
+    expect(await resolvePlatform({ userAgent: CHROME, bridge }).signOut(steps)).toBe(true);
     expect(calls).toEqual(["end"]);
   });
 
@@ -139,19 +139,27 @@ describe("signing out", () => {
     const { calls, steps } = session();
     const signOut = vi.fn(async () => {
       calls.push("app");
+      return true;
     });
-    await resolvePlatform({ userAgent: SHELL, bridge: { ...bridge, version: 3, signOut } }).signOut(
-      steps,
-    );
+    const shell = resolvePlatform({ userAgent: SHELL, bridge: { ...bridge, version: 3, signOut } });
+    expect(await shell.signOut(steps)).toBe(true);
     // The app ends the server session itself, after revoking the folders' keys
     // with it, so the page must not end it first.
     expect(calls).toEqual(["app", "reload"]);
   });
 
+  it("the shell says the person is still signed in when the app could not sign out", async () => {
+    const { calls, steps } = session();
+    const signOut = vi.fn(async () => false);
+    const shell = resolvePlatform({ userAgent: SHELL, bridge: { ...bridge, version: 3, signOut } });
+    expect(await shell.signOut(steps)).toBe(false);
+    expect(calls).toEqual(["reload"]);
+  });
+
   it("an older shell, or one with no bridge on this page, ends the session as a browser does", async () => {
     for (const b of [bridge, null]) {
       const { calls, steps } = session();
-      await resolvePlatform({ userAgent: SHELL, bridge: b }).signOut(steps);
+      expect(await resolvePlatform({ userAgent: SHELL, bridge: b }).signOut(steps)).toBe(true);
       expect(calls).toEqual(["end"]);
     }
   });
