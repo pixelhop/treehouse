@@ -35,7 +35,8 @@ can do, and each app supplies an implementation.
    landed" below.
 4. **Onboarding in the renderer.** The existing state machine stays; the sentinel,
    fragment and cookie-polling plumbing goes. In two parts: the bundle's own sign-in
-   pages first, then onboarding itself. See "Where step 4 landed" below.
+   pages first, then onboarding itself. Both implemented; see "Where step 4 landed"
+   below.
 5. **Server compatibility check.** The app tells an out-of-date app or server apart
    from a broken one, and says which to update.
 6. **Remove the shell-only web pages.** Merge only after the new desktop build has
@@ -140,17 +141,101 @@ The bundle's own sign-in pages:
   `get-session` through the forwarder returns the user afterwards, and sign-out clears
   it). So the cookie-jar `changed` event onboarding is to watch fires for a bundle
   sign-in as it does for a web one.
-- Onboarding's sign-in step still loads the web app's `/sign-in` and polls the cookie.
-  Main's hand-off only reacts to web-origin workspace routes, so a bundle sign-in never
-  triggers it, and setting the app up is unchanged.
 - Sign-in and sign-up response bodies carry the session `token`, which the forwarder
   passes to bundle script; the trust doc says what that does and does not expose.
-- Learned for onboarding itself: signing in after a sign-out accepts whichever account
-  is typed, including one other than the account whose workspace this computer syncs,
-  on the bundle's page as it did on the web app's.
-  The workspace window then shows that account's workspace while the synced folder
-  belongs to the first. Onboarding in the renderer should decide whether a sign-in
-  outside setup that changes account is allowed, and what it does to the folder links.
+
+Onboarding itself:
+
+- **The screen.** The bundle's `/setup` page (`pages/setup.vue` and the `Setup*`
+  components in `packages/desktop-ui`) renders whichever step main publishes: sign-in
+  (with sign-up and forgot-password), the workspace picker, the folder step, "Ready to
+  sync" with "Limit what this device can do", working, and done with "Also bring these
+  home?". It has no workspace chrome. Without the bridge, or with no flow running and
+  nothing just finished, it goes to `/workspace`. The picker and the done screen are
+  layer components (`WorkspacePicker` with `WorkspaceNameForm` and
+  `WorkspaceChoiceRow`, and `WorkspaceGrowing`), which the web app's old-shell pages
+  (`/connect/workspace`, `/link` in app mode) now use too, so the two cannot drift
+  before those pages go.
+- **The bridge.** An `onboarding` namespace on the bundle origin only, `BRIDGE_VERSION`
+  2: `getState`, `subscribe`, `chooseWorkspace` and `confirmSync({ access, folder })`.
+  Main publishes a view (`onboarding/view.ts`) with no paths and no error text, only a
+  "needs a decision" flag; retry and cancel stay native dialogs. Answers are hints,
+  accepted only while that question is awaited, from the workspace window's top frame
+  on a bundle URL. The four folder methods are unchanged.
+- **The machine** keeps its steps. The confirmation is part of the grant step: the grant
+  waits for "Ready to sync", then mints. A cancel by the person (closing the window at
+  sign-in, the workspace choice or the confirmation, or cancelling the folder picker)
+  ends the flow quietly, and the app does not reopen the window for it. Quitting is not
+  a cancel, so the flow resumes on the next launch.
+- **The session watcher** (`session-watch.ts`) replaces cookie polling: the partition's
+  cookie `changed` event for the session cookie, debounced, then `get-session`.
+- **The direct mint** (`mintFolderKey` in `auth.ts`) replaces the device grant:
+  `POST /api/keys` with the session, named "Treehouse Desktop", human actor, the
+  workspace and the limits. It checks the answer, writes the config atomically and
+  revokes the key when the flow was superseded, the answer names another workspace or
+  the write fails. A 401 sends the flow back to sign-in; a 403 or 404 reads as "this
+  account doesn't have access to that workspace". The key never reaches the renderer
+  or the onboarding journal. No API change.
+- **Entry paths.** Re-authenticate starts at sign-in when there is no session and at the
+  confirmation when there is. Deep links and "Add a Folder…" use the window's origins
+  when a window is open. A second workspace from the switcher, the dashboard or "Also
+  bring these home?" goes through `usePlatform().startFolderSetup`.
+- **Gone from the app:** the device-grant client, the step-URL builders, sentinel
+  parsing and its navigation listener, cookie polling and their tests. Main logs
+  `[onboarding] web page committed during flow: …` if a web page commits while a flow
+  holds the window, which should never happen.
+- **The e2e harness** has a tray mailbox (`tray-menu.json`, `tray-click.json`), gated
+  like the dialog mailbox, and `scripts/desktop-e2e.mjs tray` to read and click it.
+
+### Open question: signing in as another account
+
+Signing in accepts whichever account is typed, on the set-up screen as on the bundle's
+`/sign-in`. Nothing ties a computer's folders to one account.
+
+A concrete case: Ana syncs "Studio" on her Mac. She signs out from the tray, and her
+colleague Ben signs in on the same Mac to look something up. Ben's workspaces show in
+the window, while Ana's "Studio" folder stays linked to Ana's paused key. If Ben then
+chooses Re-authenticate, the confirmation names "Studio", the mint answers 403 and the
+dialog says Ben's account doesn't have access to that workspace; Retry repeats it.
+If Ben is a member of "Studio" too, the mint succeeds and the folder now syncs as Ben.
+
+To decide: whether a sign-in that changes account is allowed while folders are linked,
+what it does to those folders (pause, unlink, keep), and whether Re-authenticate should
+name the account the folder was set up with.
+
+### Open question: a key whose mint was never answered
+
+If the server mints the folder's key and the answer is lost on the way back, the app
+cannot revoke a key it never learned the id of, and Retry mints a second one. The first
+stays in key management as an unused "Treehouse Desktop" key. It needs a dropped
+connection in the moment between the server committing and the app reading the answer,
+so it should be rare, and the key is visible and deletable. Closing it properly means
+the server recognising a repeated mint (an idempotency key on `POST /api/keys`), which
+is an API change this work has avoided. The device grant had no such gap, because the
+app polled for a key the server kept until it was collected.
+
+### For step 6, the removal
+
+Merge only once no supported shell loads the website for onboarding. Then remove:
+
+- Web pages that exist only for the old shell: `packages/app/app/pages/connect/workspace.vue`,
+  `connect/folder.vue` and `connect/chosen.vue`, and `utils/connect.ts` (the sentinel
+  path, `isAppMode` and the `#linked=` fragment reader) with
+  `packages/app/test/connect.test.ts`, which pins those paths for released builds.
+- App mode in `packages/app/app/pages/link.vue` (the `?app=1&workspace=…` branch, its
+  onboarding layout and shell copy), and the helpers only it uses in
+  `packages/workspace-ui/app/utils/desktopApp.ts`: `isLinkAppMode`,
+  `requestedWorkspaceId`, `linkKeyName` and the app-mode half of `linkCopy`.
+  `/link?code=…` stays for the CLI.
+- In `packages/app/app/platform/desktopShell.ts`: `startFolderSetup` (the sentinel
+  navigation) and `generatesOwnDeviceCodes`; then the field itself in
+  `packages/workspace-ui/app/platform/types.ts` and `browser.ts`, if nothing else reads it.
+- In `/connect` (`connect/index.vue`), whatever only the old shell's first run reached;
+  it reads `linkCopy` or the other helpers above.
+- In `packages/desktop/src/windows.ts`: `handOffWorkspaceRoutes` and
+  `loadInWorkspaceWindow`, if no remaining web page (invites, plans, verification)
+  returns to a workspace route by navigation by then.
+- Check `isAppMode`, `?app=1` and `connect/chosen` have no readers left.
 
 ## Costs accepted
 

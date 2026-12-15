@@ -10,8 +10,8 @@ against a local stack, in a sandbox, and makes every step drivable by an agent:
 - `treehouse://` links, either as a hand-off to the running app or through macOS itself.
 
 It is the tool behind `docs/desktop/onboarding-review-2026-10-12.md`. Re-run those
-walkthroughs after any change to onboarding, the deep-link router, the connect pages or
-`/link`.
+walkthroughs after any change to onboarding, the deep-link router, the bundle's `/setup`
+screen or the tray.
 
 ## What the sandbox isolates
 
@@ -60,7 +60,16 @@ node scripts/desktop-e2e.mjs answer ~/somewhere    # …or choose a folder (crea
 node scripts/desktop-e2e.mjs answer cancel         # …or cancel
 node scripts/desktop-e2e.mjs answer 1              # message box: press button [1]
 node scripts/desktop-e2e.mjs answer 1 '#6'         # …a specific dialog, when several are open (default: newest)
+node scripts/desktop-e2e.mjs tray                  # the menubar menu as the app last drew it
+node scripts/desktop-e2e.mjs tray 'Add a Folder…'  # click a top-level item
+node scripts/desktop-e2e.mjs tray Docs 'Re-authenticate'   # …or an item in a folder's submenu
 ```
+
+Setting the app up is the bundle's `/setup` page, so `D get url` stays on
+`treehouse-app://app/setup` from sign-in to done. In the page, `window.treehouse.onboarding`
+is the bridge it reads (`getState()` shows the published step); `state` prints whether each
+folder's config holds a key (never the key itself). The app's own log is
+`.e2e/sandbox/th/logs/app.log`; `grep '\[onboarding\]'` it to follow a flow.
 
 `--cdp 9333` on **every** `D` call matters. Without it the session silently launches its
 own Chromium, and you screenshot the wrong thing. Element refs (`@e3`) don't survive
@@ -100,7 +109,8 @@ Each route starts from `launch --fresh` and a new email address.
 1. **Web first, then download.**
    - Sign up at `W open http://127.0.0.1:3100/sign-up` and create a second workspace from
      the switcher.
-   - Then `launch --fresh` (that's "downloaded the app") and sign in inside the app.
+   - Then `launch --fresh` (that's "downloaded the app") and sign in on the app's set-up
+     screen.
    - Expect: the workspace step, then **Where should … live?**, then **Ready to sync**,
      then **… is growing**, with **Also bring this home?** listing the other workspace.
      **Sync** goes straight into that one's folder step.
@@ -113,12 +123,19 @@ Each route starts from `launch --fresh` and a new email address.
      not the last-viewed one.
 3. **Created inside the app.**
    - In `D`: switcher, **New workspace**, **Create**.
-   - Expect: straight to **Where should … live?**, with no "Sync a folder" interstitial.
+   - Expect: straight to **Where should … live?** on `/setup`, with no "Sync a folder"
+     interstitial.
 
 Edge cases worth re-running:
 
 - **Cancel the picker.** Expect: no dialog, no folder on disk, and the window on the
   workspace.
+- **Close the window** at sign-in, the workspace choice or **Ready to sync**. Expect: no
+  dialog, and the window stays closed. `quit` instead, then `launch`: the flow resumes at
+  the same step.
+- **Stop the API at the mint** (between the folder step and **Ready to sync**). Expect:
+  "couldn't reach the server" with Retry; after the API is back, Retry shows **Ready to
+  sync** again and finishes.
 - **Pick a non-empty folder.** Expect: **That folder isn't empty**, offering
   **Use the suggested folder**.
 - **Stop syncing, then reconnect.**
@@ -167,7 +184,8 @@ touch .e2e/video/route-3.mp4.stop                                              #
   still-exiting app sees "already running" and does nothing.
 - **What CDP and the mailbox can't show**: whether the window actually comes to the
   front, whether the picker opens as a sheet over the right window, and the tray menu
-  itself. Those stay on `qa-checklist.md` §10.
+  itself as drawn. The tray mailbox clicks the same items the menu holds, not the menu.
+  Those stay on `qa-checklist.md` §10.
 
 ## Dialog mailbox internals
 
@@ -178,5 +196,14 @@ In an unpackaged run with `TREEHOUSE_E2E=1`, `packages/desktop/src/e2e.ts` repla
 - It waits for `<TREEHOUSE_HOME>/e2e/dialog-<n>-answer.json`, which holds `{ response }` for a
   message box, or `{ filePaths }` / `{ canceled }` for a picker.
 
-A packaged build never installs it: it is gated on `!app.isPackaged`, the same gate as
-every other dev affordance in the shell.
+The same run gets a tray mailbox:
+
+- It writes the menubar menu as last built (labels, enabled, submenus) to
+  `<TREEHOUSE_HOME>/e2e/tray-menu.json`, checking every 300 ms for a change.
+- It polls `<TREEHOUSE_HOME>/e2e/tray-click.json`, which holds `{ path: [label, …] }`,
+  clicks that item as the menu would, and deletes the file. An item it can't find is logged
+  and ignored.
+
+A packaged build never installs either: they are gated on `!app.isPackaged` and
+`TREEHOUSE_E2E=1`, the same gate
+as every other dev affordance in the shell.

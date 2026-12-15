@@ -3,8 +3,13 @@ import {
   APP_ORIGIN_ARG,
   appOriginFromArgv,
   BRIDGE_CHANNELS,
+  BRIDGE_VERSION,
+  isOnboardingSender,
   isValidWorkspaceId,
   mayExposeBridge,
+  mayExposeOnboarding,
+  ONBOARDING_CHANNELS,
+  parseKeyLimits,
 } from "../src/bridge";
 
 // The bridge is the only privileged surface the remote page can see, so its two
@@ -94,8 +99,84 @@ describe("appOriginFromArgv", () => {
 
 describe("BRIDGE_CHANNELS", () => {
   it("namespaces every channel, so nothing collides with another handler", () => {
-    for (const channel of Object.values(BRIDGE_CHANNELS)) {
+    for (const channel of [
+      ...Object.values(BRIDGE_CHANNELS),
+      ...Object.values(ONBOARDING_CHANNELS),
+    ]) {
       expect(channel.startsWith("treehouse:")).toBe(true);
     }
+  });
+
+  it("is at version 2, the one with the set-up screen", () => {
+    expect(BRIDGE_VERSION).toBe(2);
+  });
+});
+
+// The set-up screen answers the flow's questions, so its namespace is held to
+// the bundled UI alone, and main checks where every request came from.
+
+describe("mayExposeOnboarding", () => {
+  it("exposes the set-up namespace on the bundled UI only", () => {
+    expect(mayExposeOnboarding("treehouse-app://app")).toBe(true);
+    expect(mayExposeOnboarding("https://treehouse.pixelhop.io")).toBe(false);
+    expect(mayExposeOnboarding("https://treehouse-api.pixelhop.io")).toBe(false);
+  });
+
+  it("never exposes it to an opaque origin or a bundle look-alike", () => {
+    expect(mayExposeOnboarding("null")).toBe(false);
+    expect(mayExposeOnboarding("treehouse-app://app.evil")).toBe(false);
+    expect(mayExposeOnboarding("treehouse-app://other")).toBe(false);
+  });
+});
+
+describe("isOnboardingSender", () => {
+  const ok = {
+    fromWorkspaceWindow: true,
+    isTopFrame: true,
+    frameUrl: "treehouse-app://app/setup",
+  };
+
+  it("accepts the top frame of the workspace window on the bundled UI", () => {
+    expect(isOnboardingSender(ok)).toBe(true);
+  });
+
+  it("refuses another window, a subframe or a page off the bundle", () => {
+    expect(isOnboardingSender({ ...ok, fromWorkspaceWindow: false })).toBe(false);
+    expect(isOnboardingSender({ ...ok, isTopFrame: false })).toBe(false);
+    expect(isOnboardingSender({ ...ok, frameUrl: "https://treehouse.pixelhop.io/setup" })).toBe(
+      false,
+    );
+    expect(isOnboardingSender({ ...ok, frameUrl: "treehouse-app://other/setup" })).toBe(false);
+    expect(isOnboardingSender({ ...ok, frameUrl: "" })).toBe(false);
+  });
+});
+
+describe("parseKeyLimits", () => {
+  it("accepts the two kinds of access, with or without a folder", () => {
+    expect(parseKeyLimits({ access: "write", folder: "" })).toEqual({
+      access: "write",
+      folder: "",
+    });
+    expect(parseKeyLimits({ access: "read", folder: "Docs/Plans" })).toEqual({
+      access: "read",
+      folder: "Docs/Plans",
+    });
+  });
+
+  it("takes only the two fields, whatever else arrives", () => {
+    expect(parseKeyLimits({ access: "read", folder: "", actorType: "agent" })).toEqual({
+      access: "read",
+      folder: "",
+    });
+  });
+
+  it("refuses anything else", () => {
+    expect(parseKeyLimits(null)).toBeNull();
+    expect(parseKeyLimits("read")).toBeNull();
+    expect(parseKeyLimits({ access: "admin", folder: "" })).toBeNull();
+    expect(parseKeyLimits({ access: "read" })).toBeNull();
+    expect(parseKeyLimits({ access: "read", folder: 1 })).toBeNull();
+    expect(parseKeyLimits({ access: "read", folder: "a\nb" })).toBeNull();
+    expect(parseKeyLimits({ access: "read", folder: "x".repeat(1025) })).toBeNull();
   });
 });

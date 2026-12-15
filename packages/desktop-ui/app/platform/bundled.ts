@@ -10,11 +10,15 @@
 // Relative imports only: plain unit tests load this file.
 import type { LocalFolderSync, Platform } from "workspace-ui/app/platform/types";
 import type { RendererConfig } from "shared/desktopRenderer";
+import type { OnboardingBridge } from "shared/desktopOnboarding";
 
 /** The shell's preload bridge, `window.treehouse`. Mirrors
  * packages/desktop/src/bridge.ts. */
 export interface TreehouseBridge extends LocalFolderSync {
   version: number;
+  /** The set-up screen's half of the set-up flow. Absent from a shell older than
+   * bridge version 2. */
+  onboarding?: OnboardingBridge;
 }
 
 export function bundledDesktopPlatform(
@@ -23,8 +27,8 @@ export function bundledDesktopPlatform(
 ): Platform {
   return {
     localFolders: bridge,
-    // The bridge's own request, which starts the same set-up flow the web app's
-    // sentinel navigation does, without leaving the page.
+    // The bridge's own request. The shell runs the set-up flow and shows it on
+    // this app's set-up screen.
     startFolderSetup: bridge
       ? (workspaceId) => {
           void bridge.connectFolder(workspaceId);

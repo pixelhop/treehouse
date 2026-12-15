@@ -47,8 +47,10 @@ export interface Platform {
    * the folder should live and links it. The page stays where it is while the
    * surface takes over.
    *
-   * Browser: null, nothing is listening. Shell: a full document navigation to
-   * the sentinel URL the shell watches for (packages/app/app/utils/connect.ts).
+   * Browser: null, nothing is listening. The desktop app's bundled UI: the
+   * bridge's `connectFolder`, after which the app shows its set-up screen. The
+   * web app's pages in an older desktop app: a full document navigation to the
+   * sentinel URL that app watches for (packages/app/app/utils/connect.ts).
    */
   readonly startFolderSetup: ((workspaceId: string) => void) | null;
 

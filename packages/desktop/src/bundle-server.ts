@@ -37,9 +37,11 @@ import { WORKSPACE_PARTITION } from "./security";
 // The API only trusts the web app's origin and its session cookie is
 // `SameSite=Lax`, so a page on a custom scheme cannot call it directly. The
 // main process can: `ses.fetch` on the workspace partition sends that
-// partition's cookies, and the cookie never reaches renderer JavaScript. The
-// web sign-in pages run in the same partition, so signing in there signs the
-// bundle in.
+// partition's cookies, and the cookie never reaches renderer JavaScript.
+// Signing in on the bundle's own pages goes through the forwarder too, so the
+// session cookie lands in the partition, where the main process can also use it
+// (the session watcher, the folder key's mint). Web app pages run in the same
+// partition, so signing in on one of those signs the bundle in as well.
 //
 // The forwarder is ambient authority, and the guard (forward-guard.ts) is the
 // only thing standing in front of it. Every forwarded request passes it first.

@@ -3,16 +3,17 @@ import { APP_ORIGIN_ARG } from "./bridge";
 import { BUNDLE_ORIGIN } from "./bundle-urls";
 import { normalizeOrigin, type TrustedOrigins } from "./origins";
 
-// The workspace window's security posture. It shows the bundled workspace UI
-// (served by bundle-server.ts) and, for sign-in and onboarding, the remote web
-// app, and both render untrusted workspace content. So the renderer is
+// The workspace window's security posture. It shows the bundled UI (served by
+// bundle-server.ts): the workspace, sign-in and the set-up screen. Web app pages
+// still load in it (an invite, a public share, anything the bundle does not
+// have), and both render untrusted workspace content. So the renderer is
 // sandboxed, navigation is allow-listed, the preload bridge is read-and-request
 // only (bridge.ts), and external links are validated before they ever reach the
 // system browser. The policy functions here are pure so they can be
 // exhaustively unit-tested; `windows.ts` wires them onto real Electron objects.
 
 // A named `persist:` partition so the better-auth session cookie survives app
-// restarts (AE5: onboarding's sign-in carries into every later window) while
+// restarts (AE5: the set-up screen's sign-in carries into every later window) while
 // staying isolated from any other Electron storage — and clearable on sign-out.
 export const WORKSPACE_PARTITION = "persist:treehouse-workspace";
 
@@ -59,8 +60,8 @@ export function shellUserAgent(baseUserAgent: string, version: string): string {
  * `windows.ts` calls `preventDefault()` when this returns false.
  *
  * The bundle and the web app are both allowed because the window moves between
- * them: the workspace is the bundle, while sign-in and onboarding are still web
- * pages.
+ * them: the workspace, sign-in and set-up are the bundle, while invites, shares
+ * and the pages the bundle does not have are web pages.
  */
 export function isAllowedNavigation(target: string, origins: TrustedOrigins): boolean {
   const o = normalizeOrigin(target);

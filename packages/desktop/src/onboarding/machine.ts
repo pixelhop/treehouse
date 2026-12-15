@@ -1,19 +1,19 @@
 import type { TrustedOrigins } from "../origins";
-import { DeviceGrantExpiredError, WorkspaceMismatchError } from "../auth";
+import { NoWorkspaceAccessError, SessionEndedError, WorkspaceMismatchError } from "../auth";
 import type { FolderPlan } from "./folder";
 
 // The onboarding state machine (origin R1–R4; F1/F2; AE1/AE5). Explicit and
 // RESUMABLE: a relaunch mid-flow lands on the right screen, never the splash, and
 // never past the grant with no key (a keyless link is impossible). The step
 // ordering + resume computation + error recovery are the testable core here; the
-// driver delegates every side effect (webview, fs, device flow, daemon) to an
+// driver delegates every side effect (set-up screen, fs, key mint, daemon) to an
 // injected `OnboardingEffects` so the logic runs without an Electron runtime.
 //
-// Order (KTD): trust-on-first-use (non-default origin) → sign-in (webview) →
-// WORKSPACE → FOLDER before the grant → device grant (writes the key straight into
-// the folder) → start sync. Folder-before-grant means poll-approval writes the key
-// into a real folder atomically — no in-memory key custody, and resume needs no key
-// persistence.
+// Order (KTD): trust-on-first-use (non-default origin) → sign-in (set-up screen) →
+// WORKSPACE → FOLDER before the grant → grant (the person confirms, then the key
+// is minted straight into the folder) → start sync. Folder-before-grant means the
+// key is written into a real folder atomically — no in-memory key custody, and
+// resume needs no key persistence.
 //
 // The workspace step sits BEFORE the folder step so the folder can be named after
 // the workspace it actually syncs. Previously the folder was created first, which on
@@ -23,12 +23,23 @@ import type { FolderPlan } from "./folder";
 // exactly where it was, so the no-in-memory-custody property is untouched.
 
 /**
- * The user dismissed the folder picker. Not a failure: they said "not now", so
- * the flow ends quietly — no "Setup didn't finish" dialog, no Retry — and nothing
- * is created. (Cancel used to fall back to the default folder, which meant the
+ * The person stopped the flow: they closed the window it was asking in, or
+ * cancelled a step. Not a failure, so the flow ends quietly — no "Setup didn't
+ * finish" dialog, no Retry.
+ */
+export class CancelledByUserError extends Error {
+  constructor(message = "Setup was cancelled.") {
+    super(message);
+    this.name = "CancelledByUserError";
+  }
+}
+
+/**
+ * The user dismissed the folder picker. They said "not now", so nothing is
+ * created. (Cancel used to fall back to the default folder, which meant the
  * button that looks like "stop" created a folder and started syncing anyway.)
  */
-export class FolderPickCancelledError extends Error {
+export class FolderPickCancelledError extends CancelledByUserError {
   constructor() {
     super("Folder selection was cancelled.");
     this.name = "FolderPickCancelledError";
@@ -193,8 +204,10 @@ export function reduce(state: OnboardingState, event: OnboardingEvent): Onboardi
           step: "grant",
           ctx: {
             ...ctx,
+            // The workspace keeps its own name. The folder's may differ (a
+            // folder the person chose, a sanitised name, a collision suffix),
+            // and the set-up screen shows both.
             folderRoot: event.plan.root,
-            workspaceName: event.plan.name,
             folderWarning: event.plan.tccWarning,
           },
         };
@@ -224,8 +237,9 @@ export interface OnboardingEffects {
   resolveApiOrigin(ctx: OnboardingContext): Promise<string | null>;
   /** True if the partition already carries an authenticated session (skip sign-in). */
   hasSession(ctx: OnboardingContext): Promise<boolean>;
-  /** Drive webview sign-in; resolve once authenticated. `signal` aborts a poll
-   * loop when the flow is superseded. */
+  /** Show the set-up screen's sign-in and resolve once someone is signed in, as
+   * the API confirms. `signal` ends the wait when the flow is superseded; a
+   * closed window rejects with `CancelledByUserError`. */
   signIn(ctx: OnboardingContext, origins: TrustedOrigins, signal?: AbortSignal): Promise<void>;
   /** SETTLE the workspace — the step has two shapes behind one effect:
    *  - `ctx.workspaceId` already set (invite / deep link): resolve its NAME from the
@@ -233,9 +247,9 @@ export interface OnboardingEffects {
    *  - no workspace yet (create path): let the user pick or create one.
    * Either way the folder step downstream is guaranteed a real name, which is what
    * makes the `"Workspace"` fallback unreachable.
-   * `signal` aborts the wait when the flow is superseded. The shell implements the
-   * prompting shape by loading a web step and OBSERVING its sentinel navigation — it
-   * never exposes an IPC channel to remote content (see security.ts). */
+   * `signal` aborts the wait when the flow is superseded. The prompting shape shows
+   * the set-up screen's workspace picker and waits for its request, which only the
+   * bundled UI can make; a closed window rejects with `CancelledByUserError`. */
   chooseWorkspace(
     ctx: OnboardingContext,
     origins: TrustedOrigins,
@@ -248,8 +262,10 @@ export interface OnboardingEffects {
    * runs the user may have chosen an existing folder of their own, and removing
    * that would delete their files. Optional so tests can omit it. */
   discardEmptyFolder?(root: string): Promise<void>;
-  /** Run the device grant (writes the key into the folder atomically). `signal`
-   * aborts the approval poll when the flow is superseded. */
+  /** Wait for the person to confirm on the set-up screen (with any limits on what
+   * the device may do), then mint the folder's key and write it into the folder
+   * atomically. Throws `SessionEndedError` on a 401, so the flow goes back to
+   * sign-in. `signal` ends the wait when the flow is superseded. */
   runGrant(
     ctx: OnboardingContext,
     origins: TrustedOrigins,
@@ -317,7 +333,7 @@ export class OnboardingDriver {
       if (this.cancelled) return this.state.step;
       // `grant` and `starting` map their own failures onto the error step; the
       // trust/signin/folder effects were left unguarded, and they throw for real:
-      // waitForSession rejects with "sign-in timed out" after 5 minutes,
+      // checking the session rejects when the server can't be reached,
       // fetchDescriptor rejects on network failure, and createFolder's mkdirSync
       // throws on EACCES/EPERM. An escaping rejection propagates out of run() into
       // resumeOnboarding's `await run`, so the user gets no error UI and no retry
@@ -388,7 +404,7 @@ export class OnboardingDriver {
               plan = await this.fx.createFolder(this.state.ctx);
             } catch (e) {
               if (this.cancelled) return this.state.step;
-              if (e instanceof FolderPickCancelledError) {
+              if (e instanceof CancelledByUserError) {
                 this.dispatch({
                   type: "fail",
                   message: e.message,
@@ -424,22 +440,28 @@ export class OnboardingDriver {
               this.dispatch({ type: "granted", keyId: g.keyId, workspaceId: g.workspaceId });
             } catch (e) {
               if (this.cancelled) return this.state.step;
-              if (e instanceof WorkspaceMismatchError) {
-                // Re-prompt the grant: the folder + session stand; only the approval
-                // was wrong. The mismatched key was already revoked in runDeviceGrant.
+              if (e instanceof CancelledByUserError) {
                 this.dispatch({
                   type: "fail",
-                  message: "That approval was for a different workspace. Please try again.",
+                  message: e.message,
+                  recoverTo: "grant",
+                  byUser: true,
+                });
+              } else if (e instanceof WorkspaceMismatchError) {
+                // Re-run the grant: the folder + session stand; only the key was
+                // wrong. The mismatched key was already revoked by the mint.
+                this.dispatch({
+                  type: "fail",
+                  message: "Treehouse got a key for a different workspace. Please try again.",
                   recoverTo: "grant",
                 });
-              } else if (e instanceof DeviceGrantExpiredError) {
-                // The approval expired; return to sign-in with a clear message (the
-                // session usually persists, so it falls straight back to the grant).
-                this.dispatch({
-                  type: "fail",
-                  message: "The approval expired. Please sign in and approve again.",
-                  recoverTo: "signin",
-                });
+              } else if (e instanceof SessionEndedError) {
+                // The session ended before the key was minted. Back to sign-in;
+                // the workspace and folder are already settled, so the flow falls
+                // straight through to the grant once the person has signed in.
+                this.dispatch({ type: "fail", message: e.message, recoverTo: "signin" });
+              } else if (e instanceof NoWorkspaceAccessError) {
+                this.dispatch({ type: "fail", message: e.message, recoverTo: "grant" });
               } else {
                 this.dispatch({
                   type: "fail",
@@ -485,6 +507,7 @@ export class OnboardingDriver {
           type: "fail",
           message: e instanceof Error ? e.message : "Setup failed.",
           recoverTo: stepAtEntry,
+          ...(e instanceof CancelledByUserError ? { byUser: true } : {}),
         });
         return this.state.step;
       }

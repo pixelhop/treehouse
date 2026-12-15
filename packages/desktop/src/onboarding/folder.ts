@@ -172,3 +172,35 @@ export function summarizePaths(paths: string[], max = 5): string {
   if (paths.length > max) shown.push(`…and ${paths.length - max} more`);
   return shown.join("\n");
 }
+/**
+ * Whether a folder's config marks it as this workspace's own earlier folder:
+ * the same workspace AND the same server. A config with no server can't prove
+ * which server issued the id, so it doesn't qualify.
+ */
+export function isOwnEarlierFolder(
+  cfg: { workspaceId?: string; apiBase?: string } | null | undefined,
+  flow: { workspaceId?: string; apiOrigin?: string },
+): boolean {
+  return (
+    !!cfg?.workspaceId &&
+    cfg.workspaceId === flow.workspaceId &&
+    !!cfg.apiBase &&
+    cfg.apiBase === flow.apiOrigin
+  );
+}
+
+/** What the dialog asking to upload files new to a reclaimed folder says. */
+export function newFilesQuestion(
+  files: string[],
+  folderName: string,
+  workspaceName: string,
+): { message: string; detail: string } {
+  const one = files.length === 1;
+  const them = one ? "it" : "them";
+  return {
+    message: `${one ? "1 file" : `${files.length} files`} in “${folderName}” ${one ? "isn't" : "aren't"} part of ${workspaceName} yet`,
+    detail:
+      `${one ? "It was" : "They were"} added after this folder stopped syncing. Syncing it again uploads ${them} and shares ${them} with everyone in ${workspaceName}:\n\n` +
+      summarizePaths(files),
+  };
+}

@@ -58,7 +58,7 @@ A local directory registered for two-way sync with exactly one Workspace, record
 
 ### Device grant
 
-The named process by which a client with no credentials obtains a Workspace-scoped key: the client requests a short user code, the user approves it in an authenticated web session choosing the Workspace, and the client receives the key (with its revocation handle) exactly once by polling. Both the CLI and the desktop app onboard through the same grant; the approval always binds the key to a single Workspace.
+The named process by which a client with no credentials obtains a Workspace-scoped key: the client requests a short user code, the user approves it in an authenticated web session choosing the Workspace, and the client receives the key (with its revocation handle) exactly once by polling. The CLI onboards through this grant, and the approval always binds the key to a single Workspace. The desktop app no longer does: it already holds a session, so it mints the folder's key directly for the Workspace the person chose. Desktop builds released before that still use the grant.
 
 ### Descriptor
 

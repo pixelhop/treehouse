@@ -100,7 +100,3 @@ export function parseLinkedFromHash(hash: string): LinkedWorkspace[] {
     })
     .filter((v): v is LinkedWorkspace => v !== null && v.workspaceId.length > 0);
 }
-
-/** Shared with the desktop app's own workspace step, so it lives in the layer;
- * re-exported here for the pages and tests that import it from this module. */
-export { normalizeWorkspaceName } from "workspace-ui/app/utils/workspaceName";

@@ -3,7 +3,7 @@ title: Install the desktop app
 description: Download Treehouse for Mac, sign in and pick a folder, and your workspace's files appear on your computer and stay in sync.
 type: how-to
 position: 1
-updated: 2026-11-23
+updated: 2026-12-14
 related:
   - /docs/desktop/how-sync-works
   - /docs/desktop/manage-synced-folders
@@ -19,12 +19,12 @@ The desktop app runs on Macs with Apple silicon (M1 or later) and macOS 13 Ventu
 1. [Download Treehouse for Mac](https://dl.trytree.house/desktop/latest/Treehouse-arm64.dmg). You can also get it from the web app: open **Dashboard**, select **Sync a folder**, then **Download the Mac app**. It's offered after you accept an invite, too.
 2. Open the downloaded file and drag **Treehouse** into Applications.
 3. Open Treehouse from Applications. The first time, macOS asks you to confirm you want to open an app downloaded from the internet.
-4. Sign in with your Treehouse account.
+4. Sign in with your Treehouse account. If you don't have one yet, select **Plant one** to create it. If Treehouse asks you to confirm your email, open the link it sends in your browser, then sign in here.
 5. Under **Which workspace comes home?**, choose the workspace to sync. If you don't have one yet, you can name a new one here and select **Plant it**. If you opened the app from an invite, it already knows the workspace and skips this step.
 6. The app asks **Where should** your workspace **live?** and a folder picker opens. Select **Sync here** to accept the suggested folder, or pick a different, empty one. The suggestion is `~/Treehouse/<workspace name>`, with " 2", " 3" and so on added if that name is already taken by something else. Select **Cancel** if you'd rather not sync now: nothing is created, and you can connect a folder later.
-7. Confirm the workspace and select **Connect to** followed by its name.
+7. Under **Ready to sync**, check the workspace and folder, then select **Connect to** followed by the workspace's name. To limit this Mac to **Read only** or **One folder** of the workspace, open **Limit what this device can do** first.
 
-Syncing starts straight away. The Treehouse icon appears in your menu bar, the folder fills with your workspace's files, and the workspace opens in the app's own window, already signed in.
+Syncing starts straight away. The Treehouse icon appears in your menu bar, the folder fills with your workspace's files, and the app says your workspace **is growing**. Select **Open the workspace** to open it in the app's own window, already signed in.
 
 If you have other workspaces that aren't synced on this Mac yet, the finished screen lists them under **Also bring these home?**. Select **Sync** next to one to set it up the same way.
 
@@ -57,6 +57,10 @@ If you use Treehouse on your own server, the app asks **Connect to this server?*
 ### Setup stopped with "Setup didn't finish"
 
 Something went wrong partway through, often a network problem. Select **Retry** to carry on from where it stopped. Nothing you've done so far is lost.
+
+### Setup says this account doesn't have access to that workspace
+
+You're signed in to the app with an account that isn't a member of the workspace. Accept the workspace's invite with this account first, or sign in with the account that was invited.
 
 ### The app won't open on my Mac
 

@@ -3,184 +3,190 @@
 // the binary, so that subpath is an intentional public surface, not workspace luck.
 import type { Config } from "cli/src/config";
 import { saveConfig } from "cli/src/write-config";
+import type { KeyLimits } from "shared/desktopOnboarding";
 
-// The device-flow driver, app side. It runs the existing device-code grant against
-// the API, then writes the minted key STRAIGHT into the target folder's
-// .treehouse/config.json — there is no in-memory key-custody window and resume
-// needs no separate key persistence (the config file is the only sink). The
-// approval page is loaded in the already-authed webview (workspace preselected via
-// U5's /link app mode), so it is one click for the invited teammate.
+// Minting a synced folder's key, app side. The person is signed in inside the
+// app and has confirmed the workspace, the folder and any limits on its screen,
+// so main asks the API for the key directly, with the workspace partition's
+// session, and writes it STRAIGHT into the folder's .treehouse/config.json. The
+// key is never held anywhere else: not in the renderer, not in the resume record.
 //
-// Pure/fetch-based and fully injectable (fetch/sleep/now) so the poll loop,
-// workspace-mismatch guard, and expiry handling are unit-testable without Electron.
+// The API's mint is membership-checked, so a workspace this account cannot use
+// is refused there (403 or 404), whatever the screen sent.
+//
+// Pure and fetch-based, with everything injectable, so the request, the checks
+// on the answer and the clean-up are unit-testable without Electron.
 
-interface CodeResponse {
-  device_code: string;
-  user_code: string;
-  verification_uri: string;
-  verification_uri_complete: string;
-  expires_in: number;
-  interval: number;
-}
-
-interface PollApproved {
-  status: "approved";
-  api_key: string;
-  workspace_id: string;
-  api_base?: string;
-  /** The minted key's id (U4); absent from older servers. */
-  api_key_id?: string;
-}
-
-/** The polled workspace didn't match the onboarding context — key rejected. */
+/** The mint answered with a key for another workspace than the one asked for. */
 export class WorkspaceMismatchError extends Error {
   constructor(
     readonly expected: string,
     readonly got: string,
   ) {
-    super(`approved workspace ${got} does not match onboarding workspace ${expected}`);
+    super(`minted workspace ${got} does not match onboarding workspace ${expected}`);
     this.name = "WorkspaceMismatchError";
   }
 }
 
-/** The device code expired / was denied / vanished — the user must re-approve. */
-export class DeviceGrantExpiredError extends Error {
-  constructor(message = "device code expired") {
-    super(message);
-    this.name = "DeviceGrantExpiredError";
+/** The session ended (the API answered 401), so the person has to sign in again. */
+export class SessionEndedError extends Error {
+  constructor() {
+    super("Your session ended. Sign in again to finish.");
+    this.name = "SessionEndedError";
   }
 }
 
-export interface GrantDeps {
-  fetch?: typeof fetch;
-  sleep?: (ms: number) => Promise<void>;
-  now?: () => number;
-  /** Aborts the poll loop when the onboarding flow is superseded/abandoned. */
-  signal?: AbortSignal;
-  /** Reports a non-fatal cleanup-revoke failure (default: console.error). */
-  onRevokeError?: (keyId: string, err: unknown) => void;
+/** The signed-in account may not mint a key for that workspace (403 or 404). */
+export class NoWorkspaceAccessError extends Error {
+  constructor() {
+    super(
+      "This account doesn't have access to that workspace. Accept an invite to it with this account, or sign out and sign in with an account that has access.",
+    );
+    this.name = "NoWorkspaceAccessError";
+  }
 }
 
-/** The onboarding flow was superseded/abandoned mid-grant. */
+/** The flow was superseded or abandoned while the key was being minted. */
 export class GrantAbortedError extends Error {
   constructor() {
-    super("device grant aborted");
+    super("key mint aborted");
     this.name = "GrantAbortedError";
   }
 }
 
-export interface GrantOptions {
-  /** API origin (from the descriptor). */
+export interface MintOptions {
+  /** API origin (from the descriptor). Also written into the folder's config. */
   apiBase: string;
-  /** The folder whose config the minted key is written into, atomically. */
+  /** The folder whose config the key is written into. */
   folderRoot: string;
-  /** The onboarding workspace the poll's workspace_id MUST match (invite/deep-link
-   * context). Omit for the create-workspace path where the grant defines it. */
-  expectWorkspaceId?: string;
-  /** Honest label for the minted key in the key-management UI (U4). */
-  keyName?: string;
-  /** Load the app-mode approval page in the authed webview (workspace preselected). */
-  loadApproval: (approval: { url: string; userCode: string }) => void | Promise<void>;
-  /** Revoke a minted key by id — a cookie-authenticated call the shell owns.
-   * Used to clean up a mismatched grant so no orphaned key lingers. */
+  /** The workspace the key is for. The answer must name it. */
+  workspaceId: string;
+  /** The key's name in key management. */
+  keyName: string;
+  /** What the key may do. Omitted, it may do everything its owner can. */
+  limits?: KeyLimits;
+}
+
+export interface MintDeps {
+  /** A fetch that carries the workspace partition's session. */
+  fetch: typeof fetch;
+  /** Revoke a key by id with the same session. */
   revokeKey: (keyId: string) => Promise<void>;
+  /** Aborts when the flow is superseded. */
+  signal?: AbortSignal;
+  /** Write the folder's config atomically. Defaults to the CLI's `saveConfig`. */
+  writeConfig?: (root: string, cfg: Config) => void;
+  /** Reports a clean-up revoke that failed (default: console.error). */
+  onRevokeError?: (keyId: string, err: unknown) => void;
+  /** How long the request may take. */
+  timeoutMs?: number;
+}
+
+const MINT_TIMEOUT_MS = 15_000;
+
+interface MintAnswer {
+  id: string;
+  key: string;
+  workspaceId: string;
+}
+
+/** The parts of the API's answer the folder needs, or null when it is not one. */
+export function parseMintAnswer(body: unknown): MintAnswer | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { id, key, workspaceId } = body as Record<string, unknown>;
+  if (typeof id !== "string" || id === "") return null;
+  if (typeof key !== "string" || key === "") return null;
+  if (typeof workspaceId !== "string" || workspaceId === "") return null;
+  return { id, key, workspaceId };
+}
+
+/** What the person reads when the mint failed for a reason other than access. */
+function failureMessage(status: number): string {
+  if (status === 429) {
+    return "Treehouse is busy right now. Wait a minute, then press Retry.";
+  }
+  if (status === 400) {
+    return "Treehouse couldn't use those limits for this device. Press Retry to choose again.";
+  }
+  return `Treehouse couldn't connect this folder (HTTP ${status}). Check your connection, then press Retry.`;
+}
+
+/** Ask the server for the folder's key. */
+function requestKey(opts: MintOptions, deps: MintDeps): Promise<Response> {
+  const limits = opts.limits ? { access: opts.limits.access, folder: opts.limits.folder } : {};
+  return deps.fetch(`${opts.apiBase}/api/keys`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: opts.keyName,
+      actorType: "human",
+      workspaceId: opts.workspaceId,
+      ...limits,
+    }),
+    // A superseded flow does not abort the request itself: if the server has
+    // already minted, the answer is needed to revoke what it minted.
+    signal: AbortSignal.timeout(deps.timeoutMs ?? MINT_TIMEOUT_MS),
+  });
 }
 
 /**
- * Run the device-code grant. On approval: verify the workspace matches the context
- * (mismatch → revoke the just-minted key + throw `WorkspaceMismatchError`, no
- * config written), otherwise write the config atomically and return the key id for
- * link attribution. Throws `DeviceGrantExpiredError` on expiry/denial.
+ * Mint a key for the folder and write it into the folder's config.
+ *
+ * Once the request has gone out a key may exist, so every way of not using it
+ * revokes it: the flow was superseded meanwhile, the answer named another
+ * workspace, or the config could not be written. The revoke is best-effort and
+ * never hides the reason the mint did not finish.
  */
-export async function runDeviceGrant(
-  opts: GrantOptions,
-  deps: GrantDeps = {},
-): Promise<{ keyId?: string; workspaceId: string }> {
-  const doFetch = deps.fetch ?? fetch;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const now = deps.now ?? Date.now;
+export async function mintFolderKey(
+  opts: MintOptions,
+  deps: MintDeps,
+): Promise<{ keyId: string; workspaceId: string }> {
+  const aborted = () => deps.signal?.aborted === true;
   const onRevokeError =
     deps.onRevokeError ??
     ((keyId: string, err: unknown) =>
-      console.error(`[onboarding] failed to revoke mismatched key ${keyId}:`, err));
-  const aborted = () => deps.signal?.aborted === true;
-
-  // Check the signal BEFORE the first network call and again before the webview
-  // load. `aborted()` was only consulted inside the poll loop (i.e. after the first
-  // sleep), so an already-superseded flow still burned a device-code round-trip and
-  // briefly threw the approval page up over the flow that replaced it.
-  if (aborted()) throw new GrantAbortedError();
-  const codeRes = await doFetch(`${opts.apiBase}/api/device/code`, { method: "POST" });
-  // Worded for the person reading the "Setup didn't finish" dialog — the raw
-  // "could not start device grant: 429" told them nothing about what to do.
-  if (!codeRes.ok) {
-    throw new Error(
-      codeRes.status === 429
-        ? "Treehouse has had a lot of setup requests from this network. Wait a few minutes, then press Retry."
-        : `Treehouse couldn't start connecting this folder (HTTP ${codeRes.status}). Check your connection, then press Retry.`,
-    );
-  }
-  const code = (await codeRes.json()) as CodeResponse;
+      console.error(`[onboarding] couldn't revoke an unused key ${keyId}:`, err));
+  const discard = (keyId: string) =>
+    deps.revokeKey(keyId).catch((err: unknown) => onRevokeError(keyId, err));
 
   if (aborted()) throw new GrantAbortedError();
-  await opts.loadApproval({ url: code.verification_uri_complete, userCode: code.user_code });
+  const res = await requestKey(opts, deps).catch(() => {
+    throw aborted()
+      ? new GrantAbortedError()
+      : new Error(
+          "Treehouse couldn't reach the server to connect this folder. Check your connection, then press Retry.",
+        );
+  });
+  if (res.status === 401) throw new SessionEndedError();
+  if (res.status === 403 || res.status === 404) throw new NoWorkspaceAccessError();
+  if (!res.ok) throw new Error(failureMessage(res.status));
 
-  let intervalMs = (code.interval ?? 5) * 1000;
-  const deadline = now() + (code.expires_in ?? 600) * 1000;
-
-  while (now() < deadline) {
-    await sleep(intervalMs);
-    if (aborted()) throw new GrantAbortedError();
-    // A dropped poll request (Wi-Fi blip, DNS hiccup, connection reset — common
-    // over a multi-minute wait for the user to approve) is transient: keep polling
-    // until the deadline rather than tearing down a grant the user may have already
-    // approved and forcing a fresh device-code exchange.
-    let res: Response;
-    try {
-      res = await doFetch(
-        `${opts.apiBase}/api/device/poll?device_code=${encodeURIComponent(code.device_code)}`,
-      );
-    } catch {
-      if (aborted()) throw new GrantAbortedError();
-      continue;
-    }
-    if (res.status === 429) {
-      intervalMs += 5000; // slow_down — back off
-      continue;
-    }
-    if (res.status === 410) throw new DeviceGrantExpiredError("login code expired");
-    if (res.status === 403) throw new DeviceGrantExpiredError("approval was denied");
-    if (res.status === 404) throw new DeviceGrantExpiredError("login session not found");
-    if (!res.ok) throw new Error(`device grant failed: ${res.status}`);
-
-    const body = (await res.json()) as { status: string } | PollApproved;
-    if (body.status === "pending") continue;
-    if (body.status === "approved") {
-      const a = body as PollApproved;
-      // Guard the workspace BEFORE the key touches disk. A mismatched approval
-      // (user picked the wrong workspace) is rejected and the key revoked, so no
-      // orphaned key survives and no config is written for the wrong workspace.
-      if (opts.expectWorkspaceId && a.workspace_id !== opts.expectWorkspaceId) {
-        if (a.api_key_id) {
-          await opts.revokeKey(a.api_key_id).catch((err: unknown) => {
-            // Non-fatal, but log it — a swallowed failure here silently breaks the
-            // "no orphaned key lingers" guarantee this branch exists to uphold.
-            onRevokeError(a.api_key_id as string, err);
-          });
-        }
-        throw new WorkspaceMismatchError(opts.expectWorkspaceId, a.workspace_id);
-      }
-      const cfg: Config = {
-        apiBase: a.api_base || opts.apiBase,
-        apiKey: a.api_key,
-        workspaceId: a.workspace_id,
-        keyId: a.api_key_id,
-      };
-      // force: the folder was just created (no prior config), but a resumed grant
-      // may overwrite a stale partial — the fresh key is authoritative.
-      saveConfig(opts.folderRoot, cfg, true);
-      return { keyId: a.api_key_id, workspaceId: a.workspace_id };
-    }
+  const answer = parseMintAnswer(await res.json().catch(() => null));
+  if (!answer) {
+    // A key may exist, but without its id there is nothing to revoke it by.
+    throw new Error("Treehouse's server gave an answer this app doesn't understand.");
   }
-  throw new DeviceGrantExpiredError("login timed out");
+  if (aborted()) {
+    await discard(answer.id);
+    throw new GrantAbortedError();
+  }
+  if (answer.workspaceId !== opts.workspaceId) {
+    await discard(answer.id);
+    throw new WorkspaceMismatchError(opts.workspaceId, answer.workspaceId);
+  }
+  const cfg: Config = {
+    apiBase: opts.apiBase,
+    apiKey: answer.key,
+    workspaceId: answer.workspaceId,
+    keyId: answer.id,
+  };
+  try {
+    // force: a resumed flow may find a config the previous run left behind, and
+    // the fresh key is the one that counts.
+    (deps.writeConfig ?? ((root, c) => saveConfig(root, c, true)))(opts.folderRoot, cfg);
+  } catch (err) {
+    await discard(answer.id);
+    throw err;
+  }
+  return { keyId: answer.id, workspaceId: answer.workspaceId };
 }

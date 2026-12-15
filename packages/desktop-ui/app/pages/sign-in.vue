@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The desktop app's own sign-in page, for someone already past setting the app
 // up: a session that ended, signing out from the sidebar, switching account.
-// Setting the app up still signs in on the web app's page, which the setup flow
-// loads itself.
+// Setting the app up signs in on the set-up screen (`/setup`), which the main
+// process shows itself.
 //
 // The window holds the session, so `redirect` is only followed to a path in
 // this app (`signInDestination`). Email links open in a browser, so the
