@@ -72,7 +72,8 @@ export interface Platform {
    *
    * Browser: `session.end()`. The bundled desktop UI, and the web app's pages in
    * a desktop app whose bridge has `signOut` (bridge version 3): the bridge's
-   * `signOut`, which does what the menu bar's "Sign Out" does. The app pauses
+   * `signOut`, which does what the menu bar's "Sign Out" does (asking the
+   * person first, in a dialog of its own, when a web page asked). The app pauses
    * the folders it set up and revokes their keys while the session can still
    * authenticate the revocations, ends the session at the server, clears the
    * window's cookies and storage, says in a dialog if a key could not be
@@ -81,8 +82,9 @@ export interface Platform {
    * page given no bridge: `session.end()`, as in a browser.
    *
    * Resolves whether the person is now signed out. False only in the desktop
-   * app, when it could not finish (it says so in a dialog): the person is still
-   * signed in, so the caller leaves the page as it is.
+   * app, when the person declined or it could not finish (it says so in a
+   * dialog): the person is still signed in, so the caller leaves the page as it
+   * is.
    */
   signOut(session: SignOutSession): Promise<boolean>;
 

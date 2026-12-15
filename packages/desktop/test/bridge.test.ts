@@ -6,7 +6,7 @@ import {
   BRIDGE_VERSION,
   isOnboardingSender,
   isValidWorkspaceId,
-  isWorkspacePageSender,
+  signOutRequester,
   mayExposeBridge,
   mayExposeOnboarding,
   ONBOARDING_CHANNELS,
@@ -114,10 +114,11 @@ describe("BRIDGE_CHANNELS", () => {
   });
 });
 
-// Signing out has no dialog, so main checks where the request came from: the
-// workspace window's top frame, on a page that is given the bridge at all.
+// Main decides what a sign-out request needs from where it came from: the app's
+// own UI signs out at once, a web page in the window only behind a dialog, and
+// anything else is refused.
 
-describe("isWorkspacePageSender", () => {
+describe("signOutRequester", () => {
   const APP = "https://treehouse.pixelhop.io";
   const bundle = {
     fromWorkspaceWindow: true,
@@ -125,14 +126,16 @@ describe("isWorkspacePageSender", () => {
     frameUrl: "treehouse-app://app/w/abc/notes.md",
   };
 
-  it("accepts the top frame of the workspace window on the bundled UI or the web app", () => {
-    expect(isWorkspacePageSender(bundle, APP)).toBe(true);
-    expect(isWorkspacePageSender({ ...bundle, frameUrl: `${APP}/plans` }, APP)).toBe(true);
+  it("knows the app's own UI from a web page in the window", () => {
+    expect(signOutRequester(bundle, APP)).toBe("app");
+    // Remote content: with folders on more than one server, a page from one
+    // must not be able to stop the others' without the person agreeing.
+    expect(signOutRequester({ ...bundle, frameUrl: `${APP}/plans` }, APP)).toBe("web");
   });
 
   it("refuses another window or a subframe", () => {
-    expect(isWorkspacePageSender({ ...bundle, fromWorkspaceWindow: false }, APP)).toBe(false);
-    expect(isWorkspacePageSender({ ...bundle, isTopFrame: false }, APP)).toBe(false);
+    expect(signOutRequester({ ...bundle, fromWorkspaceWindow: false }, APP)).toBeNull();
+    expect(signOutRequester({ ...bundle, isTopFrame: false }, APP)).toBeNull();
   });
 
   it("refuses a page the bridge is not given: the API, another site, an opaque frame", () => {
@@ -144,12 +147,12 @@ describe("isWorkspacePageSender", () => {
       "data:text/html,x",
       "",
     ]) {
-      expect(isWorkspacePageSender({ ...bundle, frameUrl }, APP), frameUrl).toBe(false);
+      expect(signOutRequester({ ...bundle, frameUrl }, APP), frameUrl).toBeNull();
     }
   });
 
   it("refuses everything when the window's web origin is unknown", () => {
-    expect(isWorkspacePageSender(bundle, null)).toBe(false);
+    expect(signOutRequester(bundle, null)).toBeNull();
   });
 });
 

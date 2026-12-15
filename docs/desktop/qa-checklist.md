@@ -409,7 +409,9 @@ need the packaged app, Finder or the Dock.
 - ☐ **Signing out in the window updates the menu bar.** Sign out from the sidebar's
   account menu with a folder syncing. The window goes to sign-in at once, with no
   prompt, and the menu bar then shows each folder as **Paused**. Sign out from a web
-  page in the window (an invite, `/plans`) and the menu bar shows the same.
+  page in the window (an invite, `/plans`): a native dialog asks "Sign out of
+  Treehouse?" first. **Cancel** leaves the page signed in and the folders syncing;
+  **Sign Out** ends the same way as the sidebar's.
 - ☐ **A key that could not be revoked is reported.** With a folder whose key the app
   cannot revoke (its `.treehouse/config.json` made unreadable, or the server refusing
   the revocation), sign out from the window or the menu bar. A native dialog says

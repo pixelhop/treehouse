@@ -296,7 +296,10 @@ Merge only once no supported shell loads the website for onboarding. Then remove
   `signOut()` (`BRIDGE_VERSION` 3), from the bundle and from web pages in the window.
   A key that could not be revoked is reported in the same native dialog as the menu
   bar's, and the menu bar is refreshed either way. The page then re-reads its session,
-  forgets its open tabs and goes to sign-in, with no confirmation. A sign-out that
+  forgets its open tabs and goes to sign-in. The bundle's sign-out has no confirmation,
+  like the menu bar's; one asked for by a web page in the window is confirmed in a native
+  dialog first, because sign-out stops the folders of every server the app syncs with
+  and a page from one server has no business doing that to another's unasked. A sign-out that
   stopped partway (a folder's pause could not be saved, say) is reported in a
   "Couldn't sign out" dialog, from the menu bar too, and the bridge answers false so
   the page stays where it is.
@@ -306,8 +309,8 @@ Merge only once no supported shell loads the website for onboarding. Then remove
 - **The layer asks the platform.** `Platform.signOut(session)` takes "end the session"
   and "re-read the session" and decides: a browser only ends it; the bundle and the web
   app in a shell with `signOut` ask main and then re-read; the web app in an older shell
-  only ends it, as before. Components call `useSignOut()`. The reasoning for a bridge
-  request with no dialog is in the trust-model document's 2026-12-15 amendment.
+  only ends it, as before. Components call `useSignOut()`. Who may ask for it, and
+  which requests need a dialog, is in the trust-model document's 2026-12-15 amendment.
 - **A server that can't be reached is not a sign-out.** The `auth` middleware and the
   web app's landing redirect used to read a failed session lookup as "signed out". Now
   only the server's answer of no session is (`readSessionAnswer` in

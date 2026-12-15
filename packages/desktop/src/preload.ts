@@ -18,11 +18,10 @@ import {
 // anything crosses into the page's world — nothing here leaks a Node primitive.
 //
 // Every method is a request to the main process. None of them does the work: the
-// handlers on the other side perform it, and every mutation but sign-out goes
-// through a native dialog the user answers. Sign-out takes nothing from the page
-// and does what the page's session could already do, plus pausing the app's
-// folders (see bridge.ts). So the worst a compromised page can do with this is
-// make a dialog appear, or sign the person out.
+// handlers on the other side perform it, and every mutation a web page asks for
+// goes through a native dialog the user answers, sign-out included. Only the
+// bundled UI, the app's own code, signs out without one (see bridge.ts). So the
+// worst a compromised web page can do with this is make a dialog appear.
 //
 // The trusted origins come from the shell, never from the page — a page asking
 // "am I allowed?" and being believed would defeat the check.

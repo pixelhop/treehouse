@@ -2,12 +2,7 @@ import { basename } from "node:path";
 import { relocateFolder } from "cli/src/relocate";
 import { loadLinks } from "cli/src/links-store";
 import { dialog, ipcMain, type IpcMainInvokeEvent, shell } from "electron";
-import {
-  BRIDGE_CHANNELS,
-  type BridgeFolder,
-  isValidWorkspaceId,
-  isWorkspacePageSender,
-} from "./bridge";
+import { BRIDGE_CHANNELS, type BridgeFolder, isValidWorkspaceId, signOutRequester } from "./bridge";
 import { promptForNewLocation } from "./relocate-prompt";
 
 // The main-process half of the bridge. The page can ASK for these; it cannot do
@@ -51,6 +46,32 @@ function senderFrame(e: IpcMainInvokeEvent): { frameUrl: string; isTopFrame: boo
 }
 
 const NO_FRAME = { frameUrl: "", isTopFrame: false };
+
+/** Who sent a sign-out request: the app's own UI, a web page in the window, or
+ * neither (bridge.ts `signOutRequester`). */
+function signOutSender(e: IpcMainInvokeEvent, actions: BridgeActions): "app" | "web" | null {
+  const win = actions.workspaceWindow();
+  return signOutRequester(
+    { fromWorkspaceWindow: e.sender === win?.webContents, ...senderFrame(e) },
+    win?.appOrigin ?? null,
+  );
+}
+
+/** Ask the person whether to sign out, for a request that came from a web page. */
+async function confirmSignOut(): Promise<boolean> {
+  const { response } = await dialog.showMessageBox({
+    type: "question",
+    title: "Treehouse",
+    message: "Sign out of Treehouse?",
+    detail:
+      "Every folder this app syncs will stop syncing until you sign in again. " +
+      "Your files stay where they are.",
+    buttons: ["Sign Out", "Cancel"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return response === 0;
+}
 
 export function registerBridgeHandlers(actions: BridgeActions): void {
   // READ — basenames only. The page never learns a path.
@@ -111,21 +132,18 @@ export function registerBridgeHandlers(actions: BridgeActions): void {
     await actions.refresh();
   });
 
-  // REQUEST — sign out. The one request with no dialog: it takes nothing from the
-  // page, and what it does is what script on these pages could already do with
-  // the session (end it, revoke the folders' keys), plus pausing the folders. It
-  // is still held to the window's top frame on a page that is given the bridge.
-  // The page learns only whether it finished, so it stays put when it did not.
+  // REQUEST — sign out. The app's own UI signs out at once, as the menu bar
+  // does. A web page in the window is remote content, so it gets what every
+  // other request from a page gets: a native dialog the person answers. Anything
+  // else is refused. The page learns only whether the person is now signed out,
+  // so it stays put when they are not.
   ipcMain.handle(BRIDGE_CHANNELS.signOut, async (e): Promise<boolean> => {
-    const win = actions.workspaceWindow();
-    const ok = isWorkspacePageSender(
-      { fromWorkspaceWindow: e.sender === win?.webContents, ...senderFrame(e) },
-      win?.appOrigin ?? null,
-    );
-    if (!ok) {
+    const from = signOutSender(e, actions);
+    if (from === null) {
       console.warn("[bridge] refused a sign-out request from outside the workspace window");
       return false;
     }
+    if (from === "web" && !(await confirmSignOut())) return false;
     return actions.signOut();
   });
 

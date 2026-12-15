@@ -48,8 +48,8 @@ of that surface, and it is worth stating so nobody widens it casually:
 - **Read and request, never perform.** The page can read what is synced and ask for
   an action. Every mutation runs in the main process behind a native dialog the user
   answers. Compromising the page buys the ability to open a dialog, not to touch the
-  filesystem. The one exception is `signOut` (see the 2026-12-15 amendment below),
-  which pauses folders without asking.
+  filesystem. `signOut` (see the 2026-12-15 amendment below) keeps to this for web
+  pages; only the bundled UI signs out without a dialog.
 - **No paths outward.** Only basenames cross. The page never learns the user's home
   directory or a folder's location.
 - **Ids are validated before use** (`isValidWorkspaceId`) — anything with a path
@@ -258,25 +258,24 @@ bundle and the web origin alike. Afterwards the page re-reads its session, forge
 open tabs and goes to sign-in. A shell older than version 3 has no `signOut`, and the
 web app then only ends the session, as it did before.
 
-It is the one bridge request with an effect and no dialog, so it is worth saying why
-that does not widen what a compromised page can do:
+Who asked decides what the request needs (`signOutRequester` in `bridge.ts`):
 
-- **Nothing it does is new to page script.** Script in the top frame is already the
-  user: it can end the session, list the account's keys and revoke them through
-  `/api/keys`, which already stops every folder. What the bridge adds is pausing this
-  computer's folders: a local change, undone from the menu bar (Resume Syncing, or
-  Re-authenticate for a folder whose key was revoked), that moves no file and reads no
-  path. The call takes no argument, and all that crosses back is whether the sign-out
-  finished, so that a page whose sign-out failed partway stays where it is instead of
-  showing sign-in to someone who is still signed in. Main reports that failure itself,
-  in a "Couldn't sign out" dialog.
-- **No dialog, on purpose.** Signing out is something people do often and expect to be
-  immediate, it is never destructive, and a confirmation would sit between a person
-  and the safe choice on a shared computer.
-- **The sender is checked** (`isWorkspacePageSender` in `bridge.ts`): the call must come
-  from the workspace window's top frame, on an origin the bridge is exposed on. A
-  subframe gets no preload, and a call from anywhere else is refused and logged as
-  `[bridge] refused…`.
+- **The bundled UI signs out at once.** It is the app's own code, and its sidebar's
+  "Sign out" is the same control as the menu bar's, which has no confirmation either.
+- **A web page in the window is asked about in a native dialog** ("Sign out of
+  Treehouse?"), like every other request from a page. Sign-out acts on every folder the
+  app syncs, on every server: it pauses them all and revokes their keys with whatever
+  sessions the partition holds. Script on a page from one server can already end that
+  server's session and revoke that account's keys, but it has no hold on another
+  server's. Without the dialog, a compromised page from server A could stop the folders
+  that sync with server B. With it, the most the page can do is make the dialog appear.
+- **Anything else is refused** and logged as `[bridge] refused…`: another window, a
+  subframe (which gets no preload anyway), a page the bridge is not exposed on.
+
+The call takes no argument, and all that crosses back is whether the person is now
+signed out, so that a page whose sign-out was declined or failed partway stays where it
+is instead of showing sign-in to someone who is still signed in. Main reports a failure
+itself, in a "Couldn't sign out" dialog.
 
 **Amended 2026-12-15: a server that cannot be reached is not a sign-out.** The bundle's
 `auth` middleware used to read any failed session lookup as "no session" and send the

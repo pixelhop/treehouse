@@ -13,8 +13,9 @@ import type { SignOutSession } from "./types";
  * it, so the page must not end it first: the revocations would be refused. The
  * page's auth client did not see that happen, so it reads the session again.
  *
- * Resolves false when the app could not sign out (it has said so in a dialog of
- * its own): the person is still signed in and the page should stay.
+ * Resolves false when the app did not sign out: the person declined in the
+ * dialog it shows for a web page's request, or it could not finish and has said
+ * so. Either way the person is still signed in and the page should stay.
  */
 export async function signOutThroughBridge(
   bridge: { signOut?: () => Promise<boolean> } | null,

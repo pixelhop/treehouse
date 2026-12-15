@@ -9,10 +9,9 @@
 //     ask for an action. Every action is then carried out by main-process code
 //     behind a native dialog the user has to answer. The bridge cannot move,
 //     unlink, or write anything by itself, so compromising the page buys you the
-//     ability to open a dialog — not to touch the filesystem. The one request
-//     with no dialog is `signOut`, which takes no arguments and does only what
-//     script on these pages can already cause with the session it holds (end
-//     the session, revoke the folders' keys), plus pausing those folders.
+//     ability to open a dialog — not to touch the filesystem. `signOut` is
+//     behind a dialog too when a web page asks. Only the bundled UI, the app's
+//     own code, signs out without one, as the menu bar does (`signOutRequester`).
 //  2. **No paths outward.** `folderName` is a basename. The full path stays in
 //     the shell; the page never learns where the user's home directory is or what
 //     it is called.
@@ -135,18 +134,26 @@ function frameOrigin(frameUrl: string): string | null {
 }
 
 /**
- * Whether a request that has no dialog behind it (`signOut`) came from a page
- * given the bridge: the top frame of the workspace window, on the bundled UI or
- * the web app (`mayExposeBridge`). `appOrigin` is the web app origin the window
- * was opened for, or null when there is no window.
+ * Who is asking to sign out, which decides what the request needs.
+ *
+ * `"app"`: the bundled UI, the app's own code. It signs out at once, as the
+ * menu bar does. `"web"`: a web app page in the window (`mayExposeBridge`),
+ * which is remote content, so main asks the person first. Sign-out stops every
+ * folder the app syncs, on every server, and a page from one server must not
+ * be able to do that to another's without the person agreeing. `null`: anything
+ * else (another window, a subframe, a page given no bridge), which is refused.
+ *
+ * `appOrigin` is the web app origin the window was opened for, or null when
+ * there is no window.
  */
-export function isWorkspacePageSender(
+export function signOutRequester(
   sender: { fromWorkspaceWindow: boolean; isTopFrame: boolean; frameUrl: string },
   appOrigin: string | null,
-): boolean {
-  if (!sender.fromWorkspaceWindow || !sender.isTopFrame || appOrigin === null) return false;
+): "app" | "web" | null {
+  if (!sender.fromWorkspaceWindow || !sender.isTopFrame || appOrigin === null) return null;
   const origin = frameOrigin(sender.frameUrl);
-  return origin !== null && mayExposeBridge(origin, appOrigin);
+  if (origin === null || !mayExposeBridge(origin, appOrigin)) return null;
+  return origin === BUNDLE_ORIGIN ? "app" : "web";
 }
 
 /** Whether the set-up namespace may be exposed to a page on this origin. */
