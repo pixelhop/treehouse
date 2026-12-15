@@ -45,9 +45,14 @@ async function requestReset() {
       If an account exists for <span class="font-medium">{{ email }}</span
       >, a password reset link is on its way. Check your inbox.
     </p>
-    <NuxtLink to="/sign-in" class="inline-block text-sm text-accent hover:underline">
-      Back to sign in
-    </NuxtLink>
+    <!-- The way back to signing in. A page links to its sign-in page; a screen
+         that shows this form in place (the desktop app's set-up) puts its own
+         control here, so the way back does not leave that screen. -->
+    <slot name="back">
+      <NuxtLink to="/sign-in" class="inline-block text-sm text-accent hover:underline">
+        Back to sign in
+      </NuxtLink>
+    </slot>
   </div>
 
   <form

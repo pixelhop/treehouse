@@ -112,7 +112,18 @@ function show(next: Mode) {
     title="Forgot password"
     subtitle="We'll email you a link. Choose a new password in your browser, then sign in here."
   >
-    <ForgotPasswordForm v-model:sent="resetSent" :redirect-to="resetPage" />
+    <ForgotPasswordForm v-model:sent="resetSent" :redirect-to="resetPage">
+      <!-- The form's own link goes to the sign-in page, which would leave set-up. -->
+      <template #back>
+        <button
+          type="button"
+          class="inline-block text-sm text-accent hover:underline"
+          @click="show('sign-in')"
+        >
+          Back to sign in
+        </button>
+      </template>
+    </ForgotPasswordForm>
 
     <template #footer>
       Remembered it?
