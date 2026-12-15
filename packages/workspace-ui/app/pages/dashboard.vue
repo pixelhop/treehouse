@@ -83,8 +83,13 @@ const summary = computed(() => {
 // opened (inside the shell it just picks a folder). It needs the workspace to
 // name; without one, the CLI device flow is still worth offering. The dashboard
 // card deliberately shows no terminal command of its own: the app is the way in.
+// Both are web app pages (useWebApp): in the desktop app's bundled UI this link
+// leaves for the web app.
+const webApp = useWebApp();
 const connectHref = computed(() =>
-  ws.workspaceId.value ? `/connect?workspace=${encodeURIComponent(ws.workspaceId.value)}` : "/link",
+  ws.workspaceId.value
+    ? webApp.pageHref("/connect", { workspace: ws.workspaceId.value })
+    : webApp.pageHref("/link"),
 );
 </script>
 

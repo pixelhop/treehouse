@@ -54,12 +54,14 @@ const copy = computed(() => {
   }
 });
 
+const webApp = useWebApp();
+
 async function switchAccount() {
   await authClient.signOut();
   // Same rule as the sidebar's sign-out: open tabs can name private files.
   tabs.forget();
   // Back to this link once signed in as the right person.
-  await navigateTo({ path: "/sign-in", query: { redirect: route.fullPath } });
+  await webApp.goToPage("/sign-in", { redirect: route.fullPath });
 }
 </script>
 

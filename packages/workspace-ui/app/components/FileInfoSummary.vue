@@ -16,7 +16,6 @@ defineProps<{
     actor: { name: string; isAgent: boolean } | null;
   } | null;
   downloadUrl: string;
-  fileName: string;
   copied: boolean;
 }>();
 defineEmits<{ copy: [] }>();
@@ -48,13 +47,13 @@ defineEmits<{ copy: [] }>();
       <IconCheck v-if="copied" class="h-4 w-4 text-success" />
       <IconCopy v-else class="h-4 w-4" />
     </button>
-    <a
-      :href="downloadUrl"
-      :download="fileName"
-      class="panel-icon-btn"
-      title="Download"
-      aria-label="Download"
-    >
+    <!-- No `download` attribute. The URL asks the API for an attachment, which
+         names the file, so following the link saves it and leaves the page as
+         it is. On the web the API is another origin and browsers ignore
+         `download` there anyway. In the desktop app the attribute would hand the
+         request to the download manager, which skips the frame check the API
+         forwarder requires, so the download would be refused. -->
+    <a :href="downloadUrl" class="panel-icon-btn" title="Download" aria-label="Download">
       <IconDownload class="h-4 w-4" />
     </a>
   </div>

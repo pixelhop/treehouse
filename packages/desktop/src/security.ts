@@ -1,13 +1,15 @@
 import type { BrowserWindowConstructorOptions } from "electron";
 import { APP_ORIGIN_ARG } from "./bridge";
+import { BUNDLE_ORIGIN } from "./bundle-urls";
 import { normalizeOrigin, type TrustedOrigins } from "./origins";
 
-// The remote-content security posture (KTD). The workspace window renders a
-// remote web app, so the shell exposes ZERO privileged surface to it: no preload
-// bridge, a sandboxed renderer, a locked-down navigation allow-list, and external
-// links validated before they ever reach the system browser. The policy functions
-// here are pure so they can be exhaustively unit-tested; `windows.ts` wires them
-// onto real Electron objects.
+// The workspace window's security posture. It shows the bundled workspace UI
+// (served by bundle-server.ts) and, for sign-in and onboarding, the remote web
+// app, and both render untrusted workspace content. So the renderer is
+// sandboxed, navigation is allow-listed, the preload bridge is read-and-request
+// only (bridge.ts), and external links are validated before they ever reach the
+// system browser. The policy functions here are pure so they can be
+// exhaustively unit-tested; `windows.ts` wires them onto real Electron objects.
 
 // A named `persist:` partition so the better-auth session cookie survives app
 // restarts (AE5: onboarding's sign-in carries into every later window) while
@@ -37,7 +39,7 @@ export const WORKSPACE_PARTITION = "persist:treehouse-workspace";
  * check for a flow the shell drives end to end; forging it in a browser gets you
  * the shorter screen, not a grant you could not otherwise obtain.
  */
-export const SHELL_UA_TOKEN = "TreehouseDesktop";
+const SHELL_UA_TOKEN = "TreehouseDesktop";
 
 /** The app's own version, baked at bundle time. NOT `app.getVersion()`: that
  * returns ELECTRON's version in an unpackaged run, so a dev shell would announce
@@ -51,15 +53,21 @@ export function shellUserAgent(baseUserAgent: string, version: string): string {
 }
 
 /**
- * Navigation allow-list: the workspace window may only navigate within the app
- * origin or the API origin. Anything else (an ad iframe escaping, a phishing
- * redirect, a `javascript:`/`file:` URL) is refused — `windows.ts` calls
- * `preventDefault()` when this returns false.
+ * Navigation allow-list: the workspace window may only navigate within the
+ * bundled UI, the web app origin or the API origin. Anything else (an ad iframe
+ * escaping, a phishing redirect, a `javascript:`/`file:` URL) is refused —
+ * `windows.ts` calls `preventDefault()` when this returns false.
+ *
+ * The bundle and the web app are both allowed because the window moves between
+ * them: the workspace is the bundle, while sign-in and onboarding are still web
+ * pages.
  */
 export function isAllowedNavigation(target: string, origins: TrustedOrigins): boolean {
   const o = normalizeOrigin(target);
   if (o === null) return false;
-  return o === normalizeOrigin(origins.app) || o === normalizeOrigin(origins.api);
+  return (
+    o === BUNDLE_ORIGIN || o === normalizeOrigin(origins.app) || o === normalizeOrigin(origins.api)
+  );
 }
 
 /**
@@ -108,12 +116,13 @@ export function isAllowedFrameNavigation(
  * than a selection the user copies themselves — but never read it back.
  * `clipboard-read` stays denied with everything else.
  */
-export const GRANTED_PERMISSION = "clipboard-sanitized-write";
+const GRANTED_PERMISSION = "clipboard-sanitized-write";
 
 /**
  * Permission policy for the workspace session: grant `GRANTED_PERMISSION` to the
- * app origin and deny everything else, to everyone. The API origin gets nothing —
- * it serves no page that copies.
+ * bundled UI and the web app origin, and deny everything else, to everyone. The
+ * API origin gets nothing — it serves no page that copies. Nor does a sandboxed
+ * preview frame: its origin is opaque, so it is never either of the two.
  */
 export function isPermissionGranted(
   permission: string,
@@ -122,7 +131,7 @@ export function isPermissionGranted(
 ): boolean {
   if (permission !== GRANTED_PERMISSION) return false;
   const o = normalizeOrigin(requestingUrl);
-  return o !== null && o === normalizeOrigin(origins.app);
+  return o !== null && (o === BUNDLE_ORIGIN || o === normalizeOrigin(origins.app));
 }
 
 /**
@@ -143,8 +152,9 @@ export function isSafeExternalUrl(url: string): boolean {
 
 /**
  * BrowserWindow options for the locked-down workspace window: sandboxed,
- * context-isolated, no Node integration, NO preload script at all, and pinned to
- * the persistent named partition. Pure so the posture is snapshot-testable.
+ * context-isolated, no Node integration, the read-and-request preload, and
+ * pinned to the persistent named partition. Pure so the posture is
+ * snapshot-testable.
  */
 export function workspaceWindowOptions(
   partition: string = WORKSPACE_PARTITION,
@@ -171,10 +181,11 @@ export function workspaceWindowOptions(
       // What keeps it affordable is the shape of the bridge, not its absence:
       // read-and-request only (see bridge.ts), every mutation performed in the
       // main process behind a native dialog, basenames instead of paths, and the
-      // surface withheld from any origin but the app's. Sandbox and context
-      // isolation stay on, so contextBridge is the only crossing.
+      // surface withheld from any origin but the bundle's and the web app's.
+      // Sandbox and context isolation stay on, so contextBridge is the only
+      // crossing.
       //
-      // The cost is real and worth stating: an XSS on the app origin can now make
+      // The cost is real and worth stating: an XSS on either origin can now make
       // a dialog appear. It still cannot move, unlink or read a path.
       ...(preloadPath ? { preload: preloadPath } : {}),
       // Tell the preload which origin is the app's, per window — see APP_ORIGIN_ARG.

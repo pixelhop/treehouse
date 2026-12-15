@@ -1,10 +1,15 @@
-// Trusted-origin model for the shell. The workspace window loads a REMOTE web
-// app; every security decision (navigation allow-list, trust-on-first-use) keys
-// off which origins are trusted. This module is pure (no Electron) so the policy
-// is unit-testable.
+// Trusted-origin model for the shell. The workspace window shows the bundled UI
+// (bundle-urls.ts) and, for sign-in and onboarding, the REMOTE web app; every
+// security decision (navigation allow-list, trust-on-first-use) keys off which
+// origins are trusted. This module is pure (no Electron) so the policy is
+// unit-testable.
+
+import { bundleOrigin } from "./bundle-urls";
 
 export interface TrustedOrigins {
-  /** The web app origin the workspace window loads (the deployed SPA). */
+  /** The web app origin: the deployed SPA whose sign-in and onboarding pages
+   * the workspace window loads, and whose address the bundled UI uses for
+   * shareable links. */
   app: string;
   /** The API origin the SPA + daemon talk to (discovered via the well-known
    * descriptor, U4/U7). */
@@ -18,17 +23,41 @@ export interface TrustedOrigins {
 // product config detail, not load-bearing to the security model.
 export const DEFAULT_APP_ORIGIN = process.env.TREEHOUSE_APP_ORIGIN ?? "https://app.trytree.house";
 
-/** The origin of a URL string, or null if it doesn't parse. */
+/**
+ * The origin of a URL string, or null if it doesn't parse or has no origin of
+ * its own.
+ *
+ * Node's URL reports the origin "null" for every opaque URL: `data:`,
+ * `javascript:`, `file:`, `about:srcdoc`, and any scheme it does not know,
+ * including the bundled UI's `treehouse-app://app`. Passed through, "null"
+ * would compare equal to every other "null", so this returns null for all of
+ * them, and spells the bundle's origin out explicitly.
+ */
 export function normalizeOrigin(url: string): string | null {
+  const bundle = bundleOrigin(url);
+  if (bundle !== null) return bundle;
   try {
-    return new URL(url).origin;
+    const origin = new URL(url).origin;
+    return origin === "null" ? null : origin;
   } catch {
     return null;
   }
 }
 
+/**
+ * Whether two sets of origins name the same server: the same web app origin and
+ * the same API origin. An origin that does not parse matches nothing.
+ */
+export function sameServer(a: TrustedOrigins, b: TrustedOrigins): boolean {
+  const app = normalizeOrigin(a.app);
+  const api = normalizeOrigin(a.api);
+  return (
+    app !== null && api !== null && app === normalizeOrigin(b.app) && api === normalizeOrigin(b.api)
+  );
+}
+
 /** Whether an app origin is the built-in default hosted one (no TOFU needed). */
-export function isDefaultOrigin(appOrigin: string): boolean {
+function isDefaultOrigin(appOrigin: string): boolean {
   const o = normalizeOrigin(appOrigin);
   return o !== null && o === normalizeOrigin(DEFAULT_APP_ORIGIN);
 }

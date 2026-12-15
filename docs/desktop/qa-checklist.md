@@ -365,6 +365,30 @@ itself can't be reached over CDP, so these need a person looking at it.
 - ☐ The folder's own state still reads **Up to date**, and the notice is gone a
   day later.
 
+## 12b. The bundled workspace UI **[HW]**
+
+The workspace window shows the UI packaged inside the app (`treehouse-app://app`), not
+the deployed web app. The e2e harness covers it unpackaged (`e2e-harness.md`). These
+need the packaged app, Finder or the Dock.
+
+- ☐ **It is in the package.** `Treehouse.app/Contents/Resources/ui/200.html` exists, and
+  after sign-in the workspace renders. **Copy link** gives an `https://` web address,
+  and the API-keys panel shows the real server address, never `treehouse-app://`.
+- ☐ **Against the deployed server.** A packaged build signs in, lists files, saves an
+  edit and loads images against production. The forwarder sends the web app's origin to
+  the API, so a server whose `APP_URL` does not list that origin refuses it.
+- ☐ **Downloads.** The Download button saves the file to ~/Downloads without a dialog,
+  a second download of the same name becomes `name (1).ext`, the Dock's Downloads stack
+  bounces when it finishes, and the window stays where it was. A download that fails
+  (the file deleted elsewhere first, or the network off) shows a "That download didn't
+  work." dialog and the window still stays where it was.
+- ☐ **Billing and external links** open in the default browser, not in the app window.
+- ☐ **Self-hosted server.** Against a self-hosted instance the bundle signs in and its
+  links and API-keys snippets name that instance, not trytree.house.
+- ☐ **Two servers.** With folders linked on two servers and one server's workspace open,
+  choosing a folder on the other server from the menubar replaces the window, and the
+  workspace that opens loads its files (its requests go to its own server).
+
 ## Credential-gated verifications (feed from U11)
 
 These **cannot be checked without release secrets or a signed build** and were not

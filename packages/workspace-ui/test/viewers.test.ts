@@ -46,9 +46,17 @@ describe("viewer registry", () => {
     const ctx = viewerContext({ onMediaError });
     const image = VIEWERS.image.render(ctx).props;
     expect(image.src).toBe("/raw/notes.md");
+    expect(image.downloadHref).toBe("/raw/notes.md?download=1");
     (image.onError as () => void)();
     expect(onMediaError).toHaveBeenCalledOnce();
-    expect(VIEWERS.binary.render(ctx).props).toMatchObject({ href: "/raw/notes.md", size: 12 });
+  });
+
+  it("downloads a file it cannot preview from an attachment URL", () => {
+    const ctx = viewerContext();
+    expect(VIEWERS.binary.render(ctx).props).toMatchObject({
+      href: "/raw/notes.md?download=1",
+      size: 12,
+    });
   });
 
   it("plays video and audio from the file's URL, and downloads from an attachment URL", () => {

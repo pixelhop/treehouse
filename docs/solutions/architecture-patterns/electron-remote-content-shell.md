@@ -9,6 +9,7 @@ applies_when:
   - "building or modifying packages/desktop windows that load the deployed web app"
   - "adding any flow that assumes browser state (session, active org) reaches the shell's webview"
   - "handling treehouse:// deep links or any externally-supplied origin"
+  - "changing the bundled workspace UI's custom protocol, API forwarder or forward guard"
 related_components:
   - authentication
 tags:
@@ -18,13 +19,15 @@ tags:
   - tofu
   - deep-links
   - sandbox
+  - custom-protocol
+  - forward-guard
 ---
 
 # Electron remote-content shell — security posture and the webview cookie-partition trap
 
 ## Context
 
-The desktop app (`packages/desktop`) renders the _deployed_ web app in an Electron window rather than bundling a second UI. Remote content in a native shell is a privileged-escalation surface: anything the page can reach, a compromised or phished page can reach too. Separately, the shell's webview looks like "the browser" but is not — which broke the hero invite flow in a validated P0.
+The desktop app (`packages/desktop`) rendered the _deployed_ web app in an Electron window rather than bundling a second UI. Since 2026-12-14 the workspace itself is a bundled UI (`packages/desktop-ui`) served from a custom protocol; the web app's sign-in and onboarding pages still load in the same window. See "Amended 2026-12-14" below for what that changes. Remote content in a native shell is a privileged-escalation surface: anything the page can reach, a compromised or phished page can reach too. Separately, the shell's webview looks like "the browser" but is not — which broke the hero invite flow in a validated P0.
 
 ## Guidance
 
@@ -63,6 +66,103 @@ still cannot move, unlink, or read a path.
 - Navigation is allow-listed to exactly the app origin + API origin (`will-navigate`, `will-redirect` and `will-frame-navigate`, which covers iframes). The one exception is for subframes, never the main frame: they may load the YouTube, Vimeo and Loom player paths in `EMBEDDED_PLAYERS` (`security.ts`), so videos in the "What's new" release notes play instead of leaving a blank box. `setWindowOpenHandler` denies and routes validated `https:`-only URLs to the system browser.
 - The session lives in a named persistent partition (`persist:treehouse-workspace`) so sign-in survives restarts — and **sign-out must clear the partition**, not just revoke sync keys, or a "signed out" shared machine still opens an authenticated workspace UI.
 - Any origin arriving from outside (deep link, pasted URL) gets a **trust-on-first-use confirmation in shell chrome before anything loads** — a chrome-less window has no address bar, so the shell must supply the signal the browser normally provides. Never persist an untrusted origin before the user confirms it: a declined hostile deep link that was persisted pre-consent re-hijacked every subsequent launch until fixed.
+
+**Amended 2026-12-14: the bundled workspace UI and its API forwarder.**
+
+The workspace window now shows two kinds of page:
+
+- **The bundled UI** at `treehouse-app://app` (`packages/desktop-ui`, generated to static
+  files and shipped in the app's resources). Every workspace route (`/w/…`,
+  `/workspace`, `/dashboard`) is served from it. Main hands a navigation to one of
+  those routes on the web origin over to the bundle (`handOffWorkspaceRoutes` in
+  `windows.ts`), which is how returning from sign-in or `/link` lands on the bundle.
+- **Web pages** from the web origin, as before: sign-in, sign-up, `/connect`, `/link`,
+  `/plans`, invites. The bundle sends people to them with ordinary navigations
+  (`useWebApp().goToPage`).
+
+The bundle cannot call the API itself: the session cookie is `SameSite=Lax` and the API
+trusts only the web origin. So `treehouse-app://app/api/*` is forwarded by the main
+process with `ses.fetch` on the workspace partition, which sends that partition's
+cookies. Signing in on the web pages signs the bundle in, and clearing the partition on
+sign-out signs it out. The cookie never reaches renderer code: `Set-Cookie`, and
+better-auth's `set-auth-jwt` and `set-auth-token`, are stripped from forwarded responses
+(`forwarder.ts`). Main adds the trusted `Origin` to its own API requests in
+`webRequest.onBeforeSendHeaders`, not in the `ses.fetch` options, where it would turn
+the request into a CORS request.
+
+**The forwarder is ambient authority, so the guard is load-bearing.** Anything that can
+get a request through `treehouse-app://app/api/*` acts as the signed-in user. The guard
+(`forward-guard.ts`, pure and exhaustively tested) forwards only when **both**:
+
+1. the request's `initiatorOrigin` is exactly the bundle origin, and
+2. it carries a valid **frame stamp**: a header written by `onBeforeSendHeaders` with a
+   per-launch nonce, the resource type and whether the frame is the top frame. Any
+   stamp the page sent is removed first, and the stamp is removed again before the
+   request leaves for the API.
+
+The top frame may make any request. A subframe may only GET or HEAD an image, media,
+font or stylesheet. Everything else fails closed. The decision never looks at
+`Origin`, `Sec-Fetch-*` or `Referer`.
+
+What that buys, checked in the real app: a workspace HTML file previewed with scripts on
+runs in an opaque-origin sandboxed frame, so its `fetch` (cors and no-cors), `<img>` of
+JSON and self-navigation to `/api/*` are refused with `initiator null` in the app log,
+and form posts are stopped by the sandbox. Previews without scripts are same-origin
+subframes, so their images load.
+
+What it does not buy:
+
+- **Script in the bundle's top frame is the user.** An XSS in the bundled UI can call
+  the API with the session, exactly as an XSS on the web app can. The bundle renders
+  untrusted markdown and HTML, so the layer's sanitising and the preview sandbox stay
+  as important as on the web.
+- **CORS is not a second line.** A protocol handler's responses are not protected the
+  way a cross-origin HTTP response is: the scripts-mode preview could read the body of
+  the forwarder's own 403. Only the guard keeps a frame from reading `/api/*`.
+- **The download manager carries no stamp.** Chromium's download requests (an
+  `<a download>` click, `downloadURL`) skip `onBeforeSendHeaders`, so the guard refuses
+  them. Download links in the layer are plain links to an attachment URL
+  (`?download=1`): the top frame navigates, which is stamped, the API answers with
+  `Content-Disposition: attachment`, and Chromium turns the navigation into a download
+  without leaving the page. `will-download` saves it to Downloads. When the answer is
+  an error instead (the file is gone, the session expired, the server is down or
+  answered with a redirect), committing it would leave a window with no chrome and no
+  back button on a line of text or JSON. So the forwarder answers a failed top-frame
+  navigation with 204 No Content, which Chromium does not commit, and main says what
+  went wrong in a dialog (`isFailedNavigation`, `setFailedNavigationHandler`). The page
+  never reloads, which matters when the server is down: a reload would find no session
+  and send the window to sign-in. Anything that still commits on
+  `treehouse-app://app/api/…` (`isBundleApiPage`), such as the guard's 403, is taken
+  back to the page it came from.
+- **API redirects are refused, not followed and not passed on.** The forwarder asks
+  `ses.fetch` for `redirect: "error"`. Following a redirect would serve another
+  origin's response as the bundle's own `/api`, which turns any open redirect on the
+  API into script on the bundle origin. Handing the 3xx back to the renderer, so each
+  hop re-enters the guard, is not possible with `ses.fetch`: in Electron 45 it rejects
+  a redirect under `redirect: "manual"` too ("Redirect was cancelled") instead of
+  returning it. A refused redirect is a 502 whose body says so, logged as
+  `[bundle] refused a redirect for …`, distinct from "couldn't reach the server". The
+  forwarder also drops `x-treehouse-byte-redirect` from requests, so the API is never
+  asked for the download-host redirect.
+- **Scripts in the bundle can read every forwarded response header** apart from the
+  stripped ones, because the bundle calls its own origin. On the web, CORS exposes only
+  a few. The auth tokens are stripped for that reason; anything new and sensitive the
+  API sends in a header needs adding to the list.
+
+Known limits of the bundled UI:
+
+- A link inside a scripts-mode HTML preview that opens in a new window does nothing
+  unless it is an https link, which opens in the default browser. The preview's own
+  document is untrusted and runs in an opaque origin, so its in-app links cannot be
+  honoured from there.
+- Links to other apps (the setup card's `claude://` and `codex://` buttons) are
+  stopped by the navigation allow-list, as they were in the shell.
+
+**Origins in main.** `new URL("treehouse-app://app").origin` is `"null"` in Node, so
+every origin check in main (`normalizeOrigin`, `mayExposeBridge`, the navigation
+allow-list, permissions, the argv origin) handles the bundle origin explicitly and
+refuses any other `"null"` origin. Each case is unit-tested. The bridge is exposed on
+the bundle and the web origin and is unchanged: no new methods.
 
 ## Why This Matters
 

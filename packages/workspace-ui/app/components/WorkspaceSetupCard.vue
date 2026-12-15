@@ -28,16 +28,16 @@ const props = defineProps<{
   folderName?: string | null;
 }>();
 
-const {
-  public: { apiUrl },
-} = useRuntimeConfig();
+// The prompt goes to an agent on someone's machine, so both addresses must be
+// ones it can reach: the public web app and the real API (see useWebApp).
+const webApp = useWebApp();
 
 const prompt = computed(() =>
   buildSetupPrompt({
     workspaceName: props.workspaceName,
     workspaceId: props.workspaceId,
-    appOrigin: window.location.origin,
-    apiBase: apiUrl as string,
+    appOrigin: webApp.publicOrigin(),
+    apiBase: webApp.serverAddress,
     folderName: props.folderName ?? null,
   }),
 );

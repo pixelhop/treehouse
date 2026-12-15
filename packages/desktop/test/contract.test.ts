@@ -46,6 +46,16 @@ describe("parseWorkspaceSentinel", () => {
     ).toBeNull();
   });
 
+  it("ignores a sentinel path on the bundle or any other opaque origin", () => {
+    // Node gives every custom scheme the origin "null"; two of them must not match.
+    const bundle = "treehouse-app://app";
+    expect(parseWorkspaceSentinel(`${bundle}/connect/chosen?workspace=ws_1`, bundle)).toBeNull();
+    expect(
+      parseWorkspaceSentinel("treehouse-app://evil/connect/chosen?workspace=ws_1", bundle),
+    ).toBeNull();
+    expect(parseWorkspaceSentinel(`${bundle}/connect/chosen?workspace=ws_1`, APP)).toBeNull();
+  });
+
   it("ignores a sentinel with no workspace id", () => {
     expect(parseWorkspaceSentinel(`${APP}/connect/chosen`, APP)).toBeNull();
     expect(parseWorkspaceSentinel(`${APP}/connect/chosen?workspace=`, APP)).toBeNull();

@@ -24,10 +24,11 @@ const prettySize = computed(() => (props.size > 0 ? prettyBytes(props.size) : nu
           <template v-if="prettySize">{{ prettySize }} · </template>{{ note ?? "not previewable" }}
         </p>
       </div>
+      <!-- `href` is an attachment URL (see FileInfoSummary's download link), so
+           following it in this window saves the file and leaves the page as it
+           is. -->
       <a
         :href="href"
-        target="_blank"
-        rel="noopener"
         class="inline-block rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-fg no-underline transition hover:bg-accent/90"
       >
         Download

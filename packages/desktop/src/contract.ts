@@ -146,7 +146,9 @@ export function parseWorkspaceSentinel(target: string, appOrigin: string): strin
   } catch {
     return null;
   }
-  if (url.origin !== base.origin) return null;
+  // "null" is the origin of every opaque URL, the bundled UI's included, so it
+  // never matches anything: the sentinel lives on the web app's origin only.
+  if (url.origin === "null" || url.origin !== base.origin) return null;
   if (url.pathname !== SENTINEL_PATH) return null;
   const id = url.searchParams.get("workspace");
   if (!id || id.length > MAX_WORKSPACE_ID_LENGTH) return null;

@@ -3,6 +3,8 @@ import { loadLinks } from "cli/src/links-store";
 import { appDir } from "cli/src/paths";
 import { app, dialog, nativeImage } from "electron";
 import { installAppLog } from "./app-log";
+import { installBundleServer, registerBundleScheme } from "./bundle-server";
+import { bundleWorkspaceUrl } from "./bundle-urls";
 import { installE2EDialogs } from "./e2e";
 import { registerBridgeHandlers } from "./bridge-handlers";
 import { startDaemonOwnershipMonitor } from "./daemon";
@@ -20,7 +22,12 @@ import { loadOnboarding, trustedOrigins } from "./onboarding/state";
 import { createTray, refresh as refreshTray } from "./tray";
 import { SHELL_VERSION } from "./security";
 import { isQuittingForUpdate, startAutoUpdate } from "./updater";
-import { getWorkspaceWindow, loadInWorkspaceWindow, setWorkspaceSentinelHandler } from "./windows";
+import {
+  getWorkspaceWindow,
+  loadInWorkspaceWindow,
+  setBundleHandoffGate,
+  setWorkspaceSentinelHandler,
+} from "./windows";
 import { shutdownAnalytics } from "./analytics";
 
 // First, so everything below — including a failed bootstrap — lands in app.log.
@@ -72,6 +79,10 @@ app.setName("Treehouse");
 // it), so a change here signs everyone out. Free for now — never released.
 app.setPath("userData", join(appDir(), "desktop"));
 
+// The bundled workspace UI's scheme. Privileges can only be granted before the
+// app is ready (see bundle-server.ts).
+registerBundleScheme();
+
 let appReady = false;
 let pendingDeepLink: string | null = null;
 
@@ -91,12 +102,13 @@ async function resolveOrigins(preferred?: string): Promise<TrustedOrigins | null
 }
 
 /**
- * Open (or focus) the workspace window, resolving origins first. With a
- * `workspaceId`, land on THAT workspace. Without one the page falls back to the
- * last-viewed workspace, which is right for a bare "Open Workspace" but wrong for
- * anything that names one: a "Open in Treehouse" link or a folder's own menu item
- * used to show whichever workspace happened to be open — a different one than the
- * folder in question, so the UI appeared to describe the wrong folder.
+ * Open (or focus) the workspace window on the bundled UI, resolving origins
+ * first. With a `workspaceId`, land on THAT workspace. Without one the page falls
+ * back to the last-viewed workspace, which is right for a bare "Open Workspace"
+ * but wrong for anything that names one: a "Open in Treehouse" link or a
+ * folder's own menu item used to show whichever workspace happened to be open — a
+ * different one than the folder in question, so the UI appeared to describe the
+ * wrong folder.
  */
 async function openWorkspace(workspaceId?: string, appOrigin?: string): Promise<void> {
   const existing = getWorkspaceWindow();
@@ -110,10 +122,7 @@ async function openWorkspace(workspaceId?: string, appOrigin?: string): Promise<
   }
   const origins = await resolveOrigins(appOrigin);
   if (!origins) return;
-  const url = workspaceId
-    ? new URL(`/w/${encodeURIComponent(workspaceId)}`, origins.app).toString()
-    : origins.app;
-  const win = loadInWorkspaceWindow(url, origins);
+  const win = loadInWorkspaceWindow(bundleWorkspaceUrl(workspaceId), origins);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -253,6 +262,9 @@ async function bootstrap(): Promise<void> {
   appReady = true;
   installE2EDialogs();
   setDevDockIcon();
+  // Before any window loads: the workspace window shows the bundled UI.
+  installBundleServer();
+  setBundleHandoffGate(() => !isOnboarding());
   setWorkspaceSentinelHandler(connectFolderFor);
   // The page's read-and-request bridge. Registered once, before any window opens.
   registerBridgeHandlers({

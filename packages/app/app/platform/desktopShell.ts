@@ -56,5 +56,9 @@ export function desktopShellPlatform(bridge: TreehouseBridge | null): Platform {
       window.open(url, "_blank", "noopener");
       return "external";
     },
+
+    // The shell loads the web app itself, which calls the API at its real address.
+    webAppOrigin: null,
+    serverAddress: null,
   };
 }

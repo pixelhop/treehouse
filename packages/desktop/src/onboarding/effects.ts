@@ -18,6 +18,7 @@ import {
 } from "../contract";
 import { loadLinks, WorkspaceAlreadyLinkedError } from "cli/src/links-store";
 import { stableDaemonPath } from "cli/src/paths";
+import { bundleWorkspaceUrl } from "../bundle-urls";
 import { startSyncFolder } from "../daemon";
 import { fetchDescriptor } from "../descriptor";
 import { readFolderConfig } from "../folder-config";
@@ -627,8 +628,11 @@ export function createOnboardingEffects(): OnboardingEffects {
       }
     },
 
+    // Only opens a window when none is left: an open one stays on the step it
+    // shows (the approval page's "you're all set", with its offer to sync another
+    // workspace), whose own link then leads into the bundled workspace.
     openWorkspace(ctx: OnboardingContext, origins: TrustedOrigins): void {
-      openWorkspaceWindow(ctx.appOrigin, origins);
+      openWorkspaceWindow(bundleWorkspaceUrl(ctx.workspaceId), origins);
     },
   };
 }

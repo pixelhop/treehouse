@@ -28,9 +28,11 @@ can do, and each app supplies an implementation.
 ## Stacked PRs
 
 1. **Platform interface in the web app.** Done: PR #19.
-2. **Extract the shared layer.** The web app extends it. No behaviour change.
+2. **Extract the shared layer.** The web app extends it. No behaviour change. Done: PR
+   #20.
 3. **Bundled desktop renderer.** The workspace window loads the bundled UI. Onboarding
-   still uses the web pages, in the same window.
+   still uses the web pages, in the same window. Implemented; see "Where step 3
+   landed" below.
 4. **Onboarding in the renderer.** The existing state machine stays; the sentinel,
    fragment and cookie-polling plumbing goes.
 5. **Server compatibility check.** The app tells an out-of-date app or server apart
@@ -83,6 +85,36 @@ untrusted even though the code around it is now ours.
 Some screens show the API address to the user (the MCP URL, CLI set-up). In the
 desktop renderer that is the real server address from the server descriptor, never the
 internal forwarding address.
+
+## Where step 3 landed
+
+- `packages/desktop-ui` is generated with `nuxt generate` and packaged as
+  `Contents/Resources/ui`. Main serves it from `treehouse-app://app` and forwards
+  `/api/*` with `ses.fetch` on the workspace partition. The guard is
+  `packages/desktop/src/forward-guard.ts`; the trust model is written up in
+  `docs/solutions/architecture-patterns/electron-remote-content-shell.md`.
+- No API change. The forwarder adds the web origin as `Origin` to main's own requests,
+  so the API's existing CORS and trusted-origin checks apply unchanged.
+- The `Platform` interface gained `webAppOrigin` and `serverAddress`, read through
+  `useWebApp()`. Leaving for a web page is a navigation, and main hands a web page's
+  navigation to a workspace route back to the bundle.
+- Downloads are navigations to an attachment URL: Chromium's download manager skips the
+  stamp the guard requires.
+- Off in the bundle for now: PostHog (no `/ph` proxy on this origin, and its remote
+  extension scripts) and Hopdate's `embed.js`.
+- API redirects are refused by the forwarder (Electron's `ses.fetch` cannot hand a 3xx
+  back). Surfacing them to the renderer, so each hop re-enters the guard, is a later
+  step and a prerequisite for the byte-Worker redirect. One way: forward with
+  `net.request` and `redirect: "manual"`, whose `redirect` event carries the status
+  and `Location`, abort, and answer the renderer with that 3xx; that means streaming
+  request and response bodies by hand.
+- A download that fails leaves the window where it was, with a dialog saying what went
+  wrong: the forwarder answers the failed navigation with 204, which Chromium does not
+  commit.
+- Not yet decided, for later steps: whether the bundle should filter forwarded response
+  headers to what CORS would expose on the web (today only auth tokens are stripped);
+  where the bundle's own local state lives, since theme, last workspace and open tabs
+  are per origin and do not carry over from the web origin.
 
 ## Costs accepted
 

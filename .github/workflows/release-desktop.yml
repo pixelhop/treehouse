@@ -60,9 +60,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      # Install only the desktop package + its workspace deps (cli...). Scoping keeps
-      # the build lean and avoids native builds from the api/app/workers packages.
-      - run: pnpm install --frozen-lockfile --filter desktop... --filter cli...
+      # Install only what the desktop build needs: the desktop package, the bundled
+      # UI it ships (desktop-ui, with the workspace-ui layer it extends) and the
+      # cli. Scoping keeps the build lean and avoids native builds from the
+      # api/app/workers packages.
+      - run: pnpm install --frozen-lockfile --filter desktop... --filter desktop-ui... --filter cli...
 
       # Build the SEA daemon (the same darwin-arm64 `treehouse` binary the CLI ships)
       # and stage it where electron-builder.yml's extraResources expects it. It is
@@ -195,7 +197,12 @@ jobs:
             unset CSC_LINK CSC_KEY_PASSWORD
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
+          # Generates the bundled workspace UI (packages/desktop-ui) and bundles the
+          # main process. The UI ships as Contents/Resources/ui (electron-builder.yml).
           pnpm --filter desktop run build
+          # The window has nothing to show without it, and electron-builder only
+          # warns about a missing extraResources source.
+          test -f packages/desktop-ui/.output/public/200.html
           pnpm --filter desktop exec electron-builder --mac --publish never
           echo "----- release/ -----"; ls -la packages/desktop/release
           # Belt-and-braces: a signed build must not carry the placeholder.

@@ -1,7 +1,10 @@
 import { join } from "node:path";
-import { BrowserWindow, session, shell, type WebContents } from "electron";
+import { BrowserWindow, dialog, session, shell, type WebContents } from "electron";
+import { setBundleTarget, setFailedNavigationHandler } from "./bundle-server";
+import { bundleUrlForWebRoute, bundleWorkspaceUrl, isBundleApiPage } from "./bundle-urls";
+import { failedDownloadDetail } from "./downloads";
 import { parseWorkspaceSentinel } from "./contract";
-import type { TrustedOrigins } from "./origins";
+import { sameServer, type TrustedOrigins } from "./origins";
 import {
   isAllowedFrameNavigation,
   isAllowedNavigation,
@@ -19,10 +22,10 @@ import {
 // U6/U12 split).
 
 /**
- * Apply the remote-content security posture to a webContents: navigation
- * allow-listed to the app/API origins; `window.open` denied with safe https links
- * routed to the system browser. Exported so any window rendering remote content
- * gets the same treatment.
+ * Apply the workspace window's security posture to a webContents: navigation
+ * allow-listed to the bundled UI and the app/API origins; `window.open` denied
+ * with safe https links routed to the system browser. Exported so any window
+ * rendering remote content gets the same treatment.
  */
 export function hardenWebContents(wc: WebContents, origins: TrustedOrigins): void {
   wc.on("will-navigate", (e, url) => {
@@ -73,6 +76,67 @@ export async function clearWorkspaceSession(): Promise<void> {
 }
 
 let workspaceWindow: BrowserWindow | null = null;
+/** The server the live workspace window was opened for. */
+let workspaceOrigins: TrustedOrigins | null = null;
+
+/**
+ * Whether a web page may hand the window over to the bundled UI right now.
+ * Registered by main.ts: not while onboarding runs, because then the flow owns
+ * the window and loads each step itself. Sign-in, for one, lands on
+ * `/workspace` the moment it succeeds, and following that would race the flow's
+ * own next step.
+ */
+let mayHandOffToBundle: () => boolean = () => true;
+
+export function setBundleHandoffGate(fn: () => boolean): void {
+  mayHandOffToBundle = fn;
+}
+
+/**
+ * Send the window to the bundled UI when a web page has led it onto a
+ * workspace route (bundle-urls.ts). The web app ships the same workspace UI, and
+ * its pages end there: sign-in lands on `/workspace`, an accepted invite on
+ * `/w/<id>`, "Open the workspace" on `/connect` is a link. Those are mostly
+ * client-side route changes, which fire no `will-navigate`, so this watches the
+ * committed URL instead, for full navigations and in-page ones alike.
+ */
+function handOffWorkspaceRoutes(win: BrowserWindow, origins: TrustedOrigins): void {
+  const handOff = (url: string): void => {
+    if (!mayHandOffToBundle()) return;
+    const bundle = bundleUrlForWebRoute(url, origins.app);
+    if (bundle !== null) void win.loadURL(bundle);
+  };
+  win.webContents.on("did-navigate", (_e, url) => handOff(url));
+  win.webContents.on("did-navigate-in-page", (_e, url, isMainFrame) => {
+    if (isMainFrame) handOff(url);
+  });
+}
+
+/**
+ * Keep a download's failure from stranding the window. A failed download link
+ * is answered with 204, so the page stays, and the person is told what went
+ * wrong (`setFailedNavigationHandler`). Should an API answer commit anyway (one
+ * that is neither a file nor an error), the window has no back button, so it is
+ * taken back to the page it came from.
+ */
+function returnFromApiPages(win: BrowserWindow): void {
+  setFailedNavigationHandler((status) => {
+    if (win.isDestroyed()) return;
+    void dialog.showMessageBox(win, {
+      type: "warning",
+      message: "That download didn't work.",
+      detail: failedDownloadDetail(status),
+      buttons: ["OK"],
+    });
+  });
+  win.webContents.on("did-navigate", (_e, url) => {
+    if (!isBundleApiPage(url)) return;
+    console.warn("[download] an API answer opened as a page; going back");
+    const history = win.webContents.navigationHistory;
+    if (history.canGoBack()) history.goBack();
+    else void win.loadURL(bundleWorkspaceUrl());
+  });
+}
 
 /**
  * Called when the workspace window navigates to a connect sentinel OUTSIDE an
@@ -106,17 +170,30 @@ export function getWorkspaceWindow(): BrowserWindow | null {
 }
 
 /**
- * Open (or focus, if already open) the workspace window on the app origin. The
- * window is destroyed — not hidden — when closed, to shed Chromium memory; the
- * tray keeps the process alive.
+ * Open (or focus, if already open for this server) the workspace window on
+ * `url`: a bundled UI URL for the workspace, a web app URL for sign-in and
+ * onboarding. The window is destroyed — not hidden — when closed, to shed
+ * Chromium memory; the tray keeps the process alive.
  */
-export function openWorkspaceWindow(appUrl: string, origins: TrustedOrigins): BrowserWindow {
+export function openWorkspaceWindow(url: string, origins: TrustedOrigins): BrowserWindow {
   const existing = getWorkspaceWindow();
-  if (existing) {
+  if (existing && workspaceOrigins && sameServer(workspaceOrigins, origins)) {
     existing.focus();
     return existing;
   }
+  // A window opened for another server cannot be reused. Its navigation
+  // allow-list, its preload's app origin and the pages it has loaded all belong
+  // to that server, and the bundle's forwarder would go on sending this server's
+  // requests there. It is replaced, so everything below is built for `origins`.
+  if (existing) {
+    workspaceWindow = null;
+    existing.destroy();
+  }
 
+  // The bundle's forwarder follows the window, so it talks to the same server the
+  // window's allow-list was built for.
+  workspaceOrigins = origins;
+  setBundleTarget(origins);
   applyPermissionLockdown(WORKSPACE_PARTITION, origins);
   const win = new BrowserWindow(
     workspaceWindowOptions(WORKSPACE_PARTITION, preloadPath(), origins.app),
@@ -132,8 +209,10 @@ export function openWorkspaceWindow(appUrl: string, origins: TrustedOrigins): Br
     e.preventDefault(); // a signal, not a destination
     sentinelHandler(workspaceId, origins.app);
   });
+  handOffWorkspaceRoutes(win, origins);
+  returnFromApiPages(win);
   win.once("ready-to-show", () => win.show());
-  void win.loadURL(appUrl);
+  void win.loadURL(url);
   win.on("closed", () => {
     if (workspaceWindow === win) workspaceWindow = null;
   });
@@ -143,8 +222,8 @@ export function openWorkspaceWindow(appUrl: string, origins: TrustedOrigins): Br
 
 /**
  * Create-or-reuse the locked-down workspace window and load a specific URL into
- * it (onboarding sign-in / device-approval pages). The URL must be within the
- * allow-listed origins — callers pass app-origin URLs only.
+ * it: the bundled workspace UI, or an onboarding page (sign-in, device approval)
+ * on the web app. The URL must be within the allow-listed origins.
  */
 export function loadInWorkspaceWindow(url: string, origins: TrustedOrigins): BrowserWindow {
   const win = openWorkspaceWindow(url, origins);

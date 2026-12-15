@@ -7,6 +7,7 @@ import { readFolderConfig } from "../folder-config";
 import { DEFAULT_APP_ORIGIN } from "../origins";
 import { WORKSPACE_PARTITION } from "../security";
 import { loadInWorkspaceWindow } from "../windows";
+import { bundleWorkspaceUrl } from "../bundle-urls";
 import { createOnboardingEffects } from "./effects";
 import { track } from "../analytics";
 import { createJournal, type OnboardingJournal } from "./journal";
@@ -304,11 +305,11 @@ async function finishFlow(
   return step;
 }
 
-/** Move the window off an abandoned onboarding step onto the workspace itself. */
+/** Move the window off an abandoned onboarding step onto the workspace itself,
+ * in the bundled UI. */
 function leaveForWorkspace(ctx: OnboardingContext): void {
   if (!ctx.apiOrigin) return;
-  const path = ctx.workspaceId ? `/w/${encodeURIComponent(ctx.workspaceId)}` : "/";
-  loadInWorkspaceWindow(new URL(path, ctx.appOrigin).toString(), {
+  loadInWorkspaceWindow(bundleWorkspaceUrl(ctx.workspaceId), {
     app: ctx.appOrigin,
     api: ctx.apiOrigin,
   });

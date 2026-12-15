@@ -1,16 +1,21 @@
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import { createAuthClient } from "better-auth/vue";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
+import { authTransport } from "#workspace-ui/utils/authTransport";
 
 /**
  * Builds the configured client. The `AuthClient` type is derived from this
  * (not from a bare `createAuthClient`) so the `organizationClient` plugin's
  * surface is reflected in the type the rest of the app consumes.
+ *
+ * `apiUrl` is whatever the app configured: the API's https address on the web,
+ * a custom-scheme address in the desktop app's bundled UI (utils/authTransport).
  */
-function buildAuthClient(baseURL: string) {
+function buildAuthClient(apiUrl: string) {
+  const { baseURL, customFetchImpl } = authTransport(apiUrl);
   return createAuthClient({
     baseURL,
-    fetchOptions: { credentials: "include" },
+    fetchOptions: { credentials: "include", ...(customFetchImpl ? { customFetchImpl } : {}) },
     // `oauthProviderClient` matters only mid-OAuth (an MCP client connecting):
     // the API sends the browser to /sign-in with a signed query, and this
     // forwards that query with the sign-in so the API can carry on to the
