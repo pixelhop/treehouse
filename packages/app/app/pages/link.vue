@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { WorkspaceInfo } from "~/composables/useTreehouseApi";
+import type { WorkspaceInfo } from "#workspace-ui/composables/useTreehouseApi";
 import leafSprigUrl from "design/assets/motif/leaf-sprig.svg";
 import mascotFilesUrl from "design/assets/raster/mascot-files.webp";
 import { hashParam } from "~/utils/connect";
-import { ancestorFolders } from "~/utils/treehouse";
+import { ancestorFolders } from "#workspace-ui/utils/treehouse";
 import {
   classifyArch,
   detectOS,
@@ -14,7 +14,7 @@ import {
   requestedWorkspaceId,
   type DetectedOS,
   COMING_SOON_NOTE,
-} from "~/utils/desktopApp";
+} from "#workspace-ui/utils/desktopApp";
 
 // Device-code onboarding. The CLI prints a user_code and opens /link?code=XXXX;
 // the user confirms the code matches their terminal, picks a workspace, and

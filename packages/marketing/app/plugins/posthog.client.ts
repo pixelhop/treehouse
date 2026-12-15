@@ -1,6 +1,6 @@
 // PostHog for the marketing site — consent-gated.
 //
-// Different posture from the product app (packages/app/app/plugins/posthog.client.ts).
+// Different posture from the product app (packages/workspace-ui/app/plugins/posthog.client.ts).
 // Everyone here is an anonymous visitor who has agreed to nothing, so PostHog is
 // not initialised AT ALL until they accept. The app, by contrast, initialises on
 // load: those people have an account and a contract.

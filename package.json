@@ -26,7 +26,7 @@
     "fallow:audit": "fallow audit --base origin/main --gate new-only",
     "fallow:production": "fallow health --production --score --complexity --file-scores --report-only",
     "fallow:report": "fallow --format json",
-    "test:fallow": "vp test .github/scripts/fallow-summary.test.js",
+    "test:fallow": "vp test .github/scripts/",
     "prepare": "vp config"
   },
   "devDependencies": {

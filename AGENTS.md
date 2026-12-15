@@ -3,7 +3,8 @@
 This repository is **Treehouse** — an agent-native + human shared file workspace built on the Pixelhop monorepo. Packages:
 
 - `packages/api` – Nitro API. Hosts better-auth (`/api/auth/*`, email/password + organization + **api-key** plugins), the Treehouse **file service + REST API** (`/api/workspaces/[id]/{files,list,move,changes,members}`, `/api/keys`, `/api/workspace`, `/api/invites`), and the **MCP server** (`/api/mcp`) exposing filesystem tools to agents. Runs on Node (Railway).
-- `packages/app` – Nuxt 4 SPA with auth plus the Treehouse **workspace** page (file browser, per-workspace members panel, invite links, API-key management). There is no organizations UI — the workspace is the only container users see. Deploys to Cloudflare Workers.
+- `packages/workspace-ui` – Nuxt layer holding the signed-in **workspace** UI (file browser, viewers and editors, comments, activity, per-workspace members panel, API-key management, plans). There is no organizations UI — the workspace is the only container users see. Apps extend it and provide its platform; see its `AGENTS.md`.
+- `packages/app` – Nuxt 4 SPA, the web app. Extends `packages/workspace-ui` and adds what only a browser needs: sign-in and sign-up, invite links, public shares, OAuth consent, the PWA. Deploys to Cloudflare Workers.
 - `packages/db` – Prisma 7 client (driver adapter). better-auth schema **plus hand-maintained Treehouse models** (Workspace, FileNode, ChangeEvent).
 - `packages/workers` – Nitro-based BullMQ worker (billing maintenance jobs). Runs on Node.
 - `packages/cli` – `treehouse` two-way sync CLI (run via `bin/treehouse.mjs`). Syncs a local folder to a workspace using a workspace-scoped API key.
@@ -22,7 +23,7 @@ Guidelines:
 
 - Write all application code in TypeScript.
 - Tooling is **Vite+** (`vp`): use `vp install`, `vp check`, `vp fmt`, `vp lint`, `vp test`, and `vp run <script>`. `vp` delegates package management to pnpm. Prefer `vp check` for validation loops.
-- Authentication is **better-auth** with the **organization** plugin, enabled by default. The auth server lives in `packages/api/server/utils/auth.ts`; the app client in `packages/app/app/composables/useAuthClient.ts`. Don't add a second auth provider — extend better-auth (plugins) instead. **Organizations are invisible**: each workspace owns exactly one, purely to carry its member list, roles, and the key-revoking `afterRemoveMember` hook. Never surface an organization to a user, and never add a second workspace to an existing one — create workspaces with `createWorkspaceWithOrg` (`packages/api/server/utils/workspace.ts`).
+- Authentication is **better-auth** with the **organization** plugin, enabled by default. The auth server lives in `packages/api/server/utils/auth.ts`; the app client in `packages/workspace-ui/app/composables/useAuthClient.ts`. Don't add a second auth provider — extend better-auth (plugins) instead. **Organizations are invisible**: each workspace owns exactly one, purely to carry its member list, roles, and the key-revoking `afterRemoveMember` hook. Never surface an organization to a user, and never add a second workspace to an existing one — create workspaces with `createWorkspaceWithOrg` (`packages/api/server/utils/workspace.ts`).
 - After changing the auth config, run `pnpm --filter api run auth:generate` then `pnpm --filter db run prisma:migrate`.
 - Never commit secrets. Each package has a committed `.env.example`; real `.env` files are gitignored.
 - Everything in this repo is **AGPL-3.0-only**, including the desktop app and any future mobile app. A new package declares `"license": "AGPL-3.0-only"` in its `package.json`. The Treehouse name and logo are trademarks, not licensed: see `TRADEMARK.md`.

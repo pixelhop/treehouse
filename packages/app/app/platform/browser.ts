@@ -1,4 +1,4 @@
-import type { Platform } from "./types";
+import type { Platform } from "workspace-ui/app/platform/types";
 
 /** The app in an ordinary browser tab. */
 export const browserPlatform: Platform = {

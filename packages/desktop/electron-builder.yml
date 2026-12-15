@@ -12,7 +12,7 @@ directories:
 
 # Version-agnostic artifact names so the R2 `desktop/latest/` pointer always holds
 # `Treehouse-arm64.dmg` / `Treehouse-arm64.zip` (the invite page links the dmg by
-# that exact name — see packages/app/app/utils/desktopApp.ts DESKTOP_DOWNLOAD_URL).
+# that exact name — see packages/workspace-ui/app/utils/desktopApp.ts DESKTOP_DOWNLOAD_URL).
 # electron-updater keys off the version INSIDE latest-mac.yml, not the filename, so
 # a stable name is safe and mirrors the CLI's versioned/latest dual-copy layout.
 artifactName: ${productName}-${arch}.${ext}

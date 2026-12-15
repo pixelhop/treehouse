@@ -1,4 +1,5 @@
-// Which platform is this page running on? Decided here and nowhere else.
+// Which platform is this page running on? Decided here and nowhere else, then
+// provided to the workspace UI layer by plugins/platform.client.ts.
 //
 // `?app=1` (see ~/utils/connect) does NOT answer this. That marker is put on a
 // specific URL the shell loads for one step; it is gone the moment the user
@@ -16,9 +17,7 @@
 import { isDesktopShellUserAgent } from "shared";
 import { browserPlatform } from "./browser";
 import { desktopShellPlatform, type TreehouseBridge } from "./desktopShell";
-import type { Platform } from "./types";
-
-export type { DesktopFolder, Platform } from "./types";
+import type { Platform } from "workspace-ui/app/platform/types";
 
 /** Pick the platform from what the page can observe about its surface. */
 export function resolvePlatform(surface: {
@@ -29,22 +28,18 @@ export function resolvePlatform(surface: {
   return desktopShellPlatform(surface.bridge ?? null);
 }
 
-let resolved: Platform | undefined;
-
 /**
- * The platform this page is running on.
+ * The platform this page is running on, read from the live page.
  *
- * Client-only: without a window (prerender, SSR) it answers as a browser and
- * remembers nothing, so no build-time guess is ever frozen into the page. On the
- * client it is resolved once and kept. Neither input changes within a document:
- * the user agent is fixed, and the shell's preload has exposed its bridge before
- * any page script runs.
+ * Client-only: called by plugins/platform.client.ts, which hands the answer to
+ * the workspace UI layer before anything renders. Nothing is decided at build or
+ * prerender time, so no build-time guess is ever frozen into the page. Neither
+ * input changes within a document: the user agent is fixed, and the shell's
+ * preload has exposed its bridge before any page script runs.
  */
-export function usePlatform(): Platform {
-  if (typeof window === "undefined" || typeof navigator === "undefined") return browserPlatform;
-  resolved ??= resolvePlatform({
+export function currentPlatform(): Platform {
+  return resolvePlatform({
     userAgent: navigator.userAgent,
     bridge: (window as Window & { treehouse?: TreehouseBridge }).treehouse,
   });
-  return resolved;
 }

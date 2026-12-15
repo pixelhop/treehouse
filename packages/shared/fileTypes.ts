@@ -2,7 +2,7 @@
 // stored and served as, and whether its bytes are text. This table is the one
 // place that knowledge lives. The CLI uploads with it, the API falls back to it
 // for a write that sends no type, and the app classifies files with it. The
-// app's code-language table (packages/app/app/utils/codeLanguage.ts) is keyed by
+// app's code-language table (packages/workspace-ui/app/utils/codeLanguage.ts) is keyed by
 // `FileExtension`, so it cannot name an extension this table doesn't know.
 //
 // Adding a file type is one entry here. Where several extensions share a

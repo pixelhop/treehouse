@@ -10,7 +10,7 @@ import {
   requestedWorkspaceId,
   type DetectedArch,
   type DetectedOS,
-} from "~/utils/desktopApp";
+} from "#workspace-ui/utils/desktopApp";
 
 // The web → folder hand-off (U7 / R6).
 //

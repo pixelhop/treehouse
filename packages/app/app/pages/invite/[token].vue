@@ -9,7 +9,7 @@ import {
   inviteView,
   type DetectedArch,
   type DetectedOS,
-} from "~/utils/desktopApp";
+} from "#workspace-ui/utils/desktopApp";
 
 // Accept a shareable workspace invite. Logged-out users sign in first (auth
 // middleware), then land back here to join. Accepting adds them to the

@@ -6,7 +6,7 @@
 //
 // README.md becomes the workspace's visible front page for free, via the
 // folder-default-page convention the app already implements (see
-// DEFAULT_PAGE_NAMES in packages/app/app/utils/treehouse.ts).
+// DEFAULT_PAGE_NAMES in packages/workspace-ui/app/utils/treehouse.ts).
 //
 // Both files are written to be REPLACED: the last step of the bootstrap in
 // AGENTS.md is for the agent to rewrite them for the workspace that now exists.

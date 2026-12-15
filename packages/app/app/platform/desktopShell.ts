@@ -7,10 +7,10 @@
 // navigates, so a full navigation to a sentinel URL is how a page hands it a
 // workspace to set up a folder for.
 
-// From relative paths, not `~/`: this module is imported by plain unit tests,
-// where the Nuxt alias does not resolve.
+// From relative paths and the layer's package name, not `~/` or `#workspace-ui/`:
+// this module is imported by plain unit tests, where the Nuxt aliases do not resolve.
 import { sentinelUrl } from "../utils/connect";
-import type { LocalFolderSync, Platform } from "./types";
+import type { LocalFolderSync, Platform } from "workspace-ui/app/platform/types";
 
 /** The shape the shell's preload exposes as `window.treehouse`. Mirrors
  * packages/desktop/src/bridge.ts. */

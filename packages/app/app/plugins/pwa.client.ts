@@ -27,7 +27,7 @@
 //      itself on `controllerchange`, gated on its OWN registry at reload time.
 //      That re-checks keystrokes typed in the async gap after activation was
 //      requested, and it is what gets a sibling tab off the old build.
-import { hasUnsavedWork } from "~/utils/unsavedWork";
+import { hasUnsavedWork } from "#workspace-ui/utils/unsavedWork";
 import { makeReloadCoordinator, makeUpdateActivator } from "~/utils/pwa";
 
 /** How often a long-lived tab checks the server for a new build. */

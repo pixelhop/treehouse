@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import mascotOrganiseUrl from "design/assets/raster/mascot-organize.webp";
-import type { WorkspaceInfo } from "~/composables/useTreehouseApi";
+import type { WorkspaceInfo } from "#workspace-ui/composables/useTreehouseApi";
 import {
   isAppMode,
   type LinkedWorkspace,

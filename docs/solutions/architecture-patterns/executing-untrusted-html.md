@@ -2,7 +2,7 @@
 title: "Executing untrusted HTML in the file viewer (opt-in scripts mode)"
 date: 2026-09-02
 category: docs/solutions/architecture-patterns/
-module: "packages/app/app/utils/htmlSandbox.ts"
+module: "packages/workspace-ui/app/utils/htmlSandbox.ts"
 problem_type: architecture_pattern
 component: file-viewer
 severity: high
@@ -14,12 +14,12 @@ applies_when:
   - "wondering why images break, or links open a new tab, once scripts are enabled"
   - "proposing a dedicated preview/sandbox origin for user content"
 related_components:
-  - "packages/app/app/components/viewers/HtmlViewer.vue"
+  - "packages/workspace-ui/app/components/viewers/HtmlViewer.vue"
   - "packages/api/server/routes/api/workspaces/[workspaceId]/shares/[shareId].patch.ts"
-  - "packages/app/app/utils/htmlScripts.ts"
-  - "packages/app/app/composables/useHtmlScriptGrants.ts"
-  - "packages/app/app/utils/htmlRefs.ts"
-  - "packages/app/app/components/WorkspaceView.vue"
+  - "packages/workspace-ui/app/utils/htmlScripts.ts"
+  - "packages/workspace-ui/app/composables/useHtmlScriptGrants.ts"
+  - "packages/workspace-ui/app/utils/htmlRefs.ts"
+  - "packages/workspace-ui/app/components/WorkspaceView.vue"
   - "packages/api/server/routes/api/share/[token]/file.get.ts"
 tags:
   - untrusted-content

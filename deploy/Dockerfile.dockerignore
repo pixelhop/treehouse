@@ -10,6 +10,7 @@
 !**/.env.example
 .git
 packages/app
+packages/workspace-ui
 packages/marketing
 packages/desktop
 packages/cli

@@ -85,7 +85,7 @@
 
 /*
  * The app's seven built-in themes, verbatim from
- * packages/app/app/assets/css/tailwind.css and keyed the same way — the only
+ * packages/workspace-ui/app/assets/css/tailwind.css and keyed the same way — the only
  * change is the [data-demo-theme] selector, so the palette can live on one
  * subtree instead of the document. THEME_PRESETS in the app's useTheme.ts is
  * the matching list.

@@ -6,7 +6,7 @@ import { redactUrl } from "shared";
  * events only the server can report honestly (an agent writing a file through
  * MCP is invisible to any browser).
  *
- * Same contract as the browser side (packages/app/app/plugins/posthog.client.ts):
+ * Same contract as the browser side (packages/workspace-ui/app/plugins/posthog.client.ts):
  * when `POSTHOG_KEY` is unset this is a no-op, so local dev, tests, CI and
  * self-hosted instances need no PostHog account and generate no traffic.
  *
