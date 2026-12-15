@@ -9,7 +9,10 @@
 //     ask for an action. Every action is then carried out by main-process code
 //     behind a native dialog the user has to answer. The bridge cannot move,
 //     unlink, or write anything by itself, so compromising the page buys you the
-//     ability to open a dialog — not to touch the filesystem.
+//     ability to open a dialog — not to touch the filesystem. The one request
+//     with no dialog is `signOut`, which takes no arguments and does only what
+//     script on these pages can already cause with the session it holds (end
+//     the session, revoke the folders' keys), plus pausing those folders.
 //  2. **No paths outward.** `folderName` is a basename. The full path stays in
 //     the shell; the page never learns where the user's home directory is or what
 //     it is called.
@@ -31,6 +34,8 @@ export const BRIDGE_CHANNELS = {
   changeFolder: "treehouse:change-folder",
   /** Request: reveal the folder in Finder. */
   revealFolder: "treehouse:reveal-folder",
+  /** Request: sign out of the app, as the menu bar's "Sign Out" does. */
+  signOut: "treehouse:sign-out",
 } as const;
 
 /** What the page learns about one synced folder. Basename only — never a path. */
@@ -51,6 +56,10 @@ export interface TreehouseBridge {
   connectFolder(workspaceId: string): Promise<void>;
   changeFolder(workspaceId: string): Promise<void>;
   revealFolder(workspaceId: string): Promise<void>;
+  /** Sign out of the app. Takes nothing and returns nothing: what it does is
+   * fixed by main, and it tells the person about a key it couldn't revoke in
+   * its own dialog. */
+  signOut(): Promise<void>;
   /** The set-up flow. Present on the bundled UI only (`mayExposeOnboarding`). */
   readonly onboarding?: OnboardingBridge;
 }
@@ -71,8 +80,9 @@ export const ONBOARDING_CHANNELS = {
   confirmSync: "treehouse:onboarding-confirm-sync",
 } as const;
 
-/** Version 2 added the `onboarding` namespace, on the bundled UI only. */
-export const BRIDGE_VERSION = 2;
+/** Version 2 added the `onboarding` namespace, on the bundled UI only.
+ * Version 3 added `signOut`. */
+export const BRIDGE_VERSION = 3;
 
 /** The longest folder path a key limit may name. Generous; the server checks it. */
 const MAX_LIMIT_FOLDER_LENGTH = 1024;
@@ -110,6 +120,33 @@ export function isOnboardingSender(sender: {
   frameUrl: string;
 }): boolean {
   return sender.fromWorkspaceWindow && sender.isTopFrame && bundleOrigin(sender.frameUrl) !== null;
+}
+
+/** The origin of a frame's URL: the bundle's, an http(s) one, or null. */
+function frameOrigin(frameUrl: string): string | null {
+  const bundle = bundleOrigin(frameUrl);
+  if (bundle) return bundle;
+  try {
+    const origin = new URL(frameUrl).origin;
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a request that has no dialog behind it (`signOut`) came from a page
+ * given the bridge: the top frame of the workspace window, on the bundled UI or
+ * the web app (`mayExposeBridge`). `appOrigin` is the web app origin the window
+ * was opened for, or null when there is no window.
+ */
+export function isWorkspacePageSender(
+  sender: { fromWorkspaceWindow: boolean; isTopFrame: boolean; frameUrl: string },
+  appOrigin: string | null,
+): boolean {
+  if (!sender.fromWorkspaceWindow || !sender.isTopFrame || appOrigin === null) return false;
+  const origin = frameOrigin(sender.frameUrl);
+  return origin !== null && mayExposeBridge(origin, appOrigin);
 }
 
 /** Whether the set-up namespace may be exposed to a page on this origin. */

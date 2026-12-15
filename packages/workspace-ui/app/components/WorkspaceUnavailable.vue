@@ -23,7 +23,6 @@ const emit = defineEmits<{ retry: [] }>();
 
 const authClient = useAuthClient();
 const session = authClient.useSession();
-const tabs = useWorkspaceTabs();
 const route = useRoute();
 
 const email = computed(() => session.value.data?.user?.email ?? null);
@@ -54,14 +53,11 @@ const copy = computed(() => {
   }
 });
 
-const webApp = useWebApp();
+const signOut = useSignOut();
 
 async function switchAccount() {
-  await authClient.signOut();
-  // Same rule as the sidebar's sign-out: open tabs can name private files.
-  tabs.forget();
   // Back to this link once signed in as the right person.
-  await webApp.goToPage("/sign-in", { redirect: route.fullPath });
+  await signOut(route.fullPath);
 }
 </script>
 

@@ -48,7 +48,8 @@ of that surface, and it is worth stating so nobody widens it casually:
 - **Read and request, never perform.** The page can read what is synced and ask for
   an action. Every mutation runs in the main process behind a native dialog the user
   answers. Compromising the page buys the ability to open a dialog, not to touch the
-  filesystem.
+  filesystem. The one exception is `signOut` (see the 2026-12-15 amendment below),
+  which pauses folders without asking.
 - **No paths outward.** Only basenames cross. The page never learns the user's home
   directory or a folder's location.
 - **Ids are validated before use** (`isValidWorkspaceId`) — anything with a path
@@ -234,6 +235,46 @@ publishes and passes the person's answers back.
 The web app's own pages (`/connect`, `/connect/workspace`, `/link`, its sign-in) are
 unchanged, because shells released before this change still load them, and the CLI's
 device-code login still uses `/link?code=…`.
+
+**Amended 2026-12-15: signing out from the window.**
+
+Signing out from the workspace window used to end only the session. The folders kept
+syncing with keys the account that had just signed out still owned, so the next person
+at the computer was syncing into someone else's workspace. Signing out from the window
+now does what the menu bar's Sign Out does, through one function in main
+(`signOutOfApp` in `tray.ts`):
+
+1. Every folder is paused and its key revoked, while the session can still authorise
+   the revocation. A key that could not be revoked is reported in a native dialog
+   (`reportPartialSignOut`), and the menu bar is refreshed either way.
+2. The session is ended at the server (`POST /api/auth/sign-out` on the partition,
+   `endServerSession` in `signout.ts`). Before this, the menu bar's Sign Out only
+   cleared the partition, which left the session valid on the server until it expired.
+   If the server does not answer, the sign-out carries on and the failure is logged.
+3. The partition's storage is cleared, as before.
+
+The page reaches it through **`signOut()` on the bridge** (`BRIDGE_VERSION` 3), on the
+bundle and the web origin alike. Afterwards the page re-reads its session, forgets its
+open tabs and goes to sign-in. A shell older than version 3 has no `signOut`, and the
+web app then only ends the session, as it did before.
+
+It is the one bridge request with an effect and no dialog, so it is worth saying why
+that does not widen what a compromised page can do:
+
+- **Nothing it does is new to page script.** Script in the top frame is already the
+  user: it can end the session, list the account's keys and revoke them through
+  `/api/keys`, which already stops every folder. What the bridge adds is pausing this
+  computer's folders: a local change, undone from the menu bar (Resume Syncing, or
+  Re-authenticate for a folder whose key was revoked), that moves no file and reads no
+  path. Nothing crosses back: the call returns nothing and takes
+  no argument.
+- **No dialog, on purpose.** Signing out is something people do often and expect to be
+  immediate, it is never destructive, and a confirmation would sit between a person
+  and the safe choice on a shared computer.
+- **The sender is checked** (`isWorkspacePageSender` in `bridge.ts`): the call must come
+  from the workspace window's top frame, on an origin the bridge is exposed on. A
+  subframe gets no preload, and a call from anywhere else is refused and logged as
+  `[bridge] refused…`.
 
 **Amended 2026-12-15: a server that cannot be reached is not a sign-out.** The bundle's
 `auth` middleware used to read any failed session lookup as "no session" and send the

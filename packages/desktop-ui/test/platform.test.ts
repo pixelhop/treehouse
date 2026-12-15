@@ -90,6 +90,27 @@ describe("bundledDesktopPlatform", () => {
     expect(bare.startFolderSetup).toBeNull();
   });
 
+  it("signs out through the app, then reads the session again", async () => {
+    const calls: string[] = [];
+    const signOut = vi.fn(async () => {
+      calls.push("app");
+    });
+    const steps = {
+      end: async () => {
+        calls.push("end");
+      },
+      reload: async () => {
+        calls.push("reload");
+      },
+    };
+    await bundledDesktopPlatform(config, { ...bridge, version: 3, signOut }).signOut(steps);
+    expect(calls).toEqual(["app", "reload"]);
+    calls.length = 0;
+    // Without the bridge there is nothing to stop syncing; the session still ends.
+    await bundledDesktopPlatform(config, null).signOut(steps);
+    expect(calls).toEqual(["end"]);
+  });
+
   it("opens billing in the system browser and stays put", () => {
     const open = vi.fn();
     vi.stubGlobal("window", { open });

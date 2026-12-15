@@ -95,6 +95,11 @@ export function setBundleTarget(origins: TrustedOrigins): void {
   target = origins;
 }
 
+/** The server the bundle forwards to, or null before any window has opened. */
+export function bundleTarget(): TrustedOrigins | null {
+  return target;
+}
+
 /** Per-launch secret that proves a frame stamp was written by webRequest. */
 const STAMP_NONCE = randomUUID();
 

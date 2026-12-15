@@ -14,7 +14,7 @@ The desktop app's own workspace UI. A Nuxt app that extends `packages/workspace-
 
 ## The platform
 
-`app/platform/bundled.ts` answers the layer's `Platform` questions for this surface. The synced-folder UI uses the preload bridge (`window.treehouse`), which the main process exposes on this origin; its four folder methods are the same as on the web pages. The `onboarding` namespace exists only on this origin and only for `/setup`. Neither may grow into something that performs an action: the page reads and asks, and the main process acts. `startFolderSetup` asks main to set up a folder for another workspace, which opens `/setup`. Links people share use the web origin, never `treehouse-app://`. Billing opens in the system browser.
+`app/platform/bundled.ts` answers the layer's `Platform` questions for this surface. The synced-folder UI uses the preload bridge (`window.treehouse`), which the main process exposes on this origin; its four folder methods are the same as on the web pages. The `onboarding` namespace exists only on this origin and only for `/setup`. Neither may grow into something that performs an action: the page reads and asks, and the main process acts. `startFolderSetup` asks main to set up a folder for another workspace, which opens `/setup`. `signOut` asks main to sign out of the app (`window.treehouse.signOut`, bridge version 3): main pauses the folders, revokes their keys, ends the session at the server and clears the window's session, as the menu bar's Sign Out does, and the page then re-reads its session and goes to sign-in. Links people share use the web origin, never `treehouse-app://`. Billing opens in the system browser.
 
 ## Rules
 

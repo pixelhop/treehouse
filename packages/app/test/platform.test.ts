@@ -112,3 +112,47 @@ describe("platform actions", () => {
     expect(win.location.href).toBe("");
   });
 });
+
+describe("signing out", () => {
+  function session() {
+    const calls: string[] = [];
+    return {
+      calls,
+      steps: {
+        end: vi.fn(async () => {
+          calls.push("end");
+        }),
+        reload: vi.fn(async () => {
+          calls.push("reload");
+        }),
+      },
+    };
+  }
+
+  it("a browser ends the session and nothing else", async () => {
+    const { calls, steps } = session();
+    await resolvePlatform({ userAgent: CHROME, bridge }).signOut(steps);
+    expect(calls).toEqual(["end"]);
+  });
+
+  it("the shell asks the app to sign out, then reads the session again", async () => {
+    const { calls, steps } = session();
+    const signOut = vi.fn(async () => {
+      calls.push("app");
+    });
+    await resolvePlatform({ userAgent: SHELL, bridge: { ...bridge, version: 3, signOut } }).signOut(
+      steps,
+    );
+    // The app ends the server session itself, after revoking the folders' keys
+    // with it, so the page must not end it first.
+    expect(calls).toEqual(["app", "reload"]);
+  });
+
+  it("an older shell, or one with no bridge on this page, ends the session as a browser does", async () => {
+    for (const b of [bridge, null]) {
+      const { calls, steps } = session();
+      await resolvePlatform({ userAgent: SHELL, bridge: b }).signOut(steps);
+      expect(calls).toEqual(["end"]);
+    }
+  });
+});

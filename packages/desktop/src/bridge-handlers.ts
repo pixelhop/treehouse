@@ -1,8 +1,13 @@
 import { basename } from "node:path";
 import { relocateFolder } from "cli/src/relocate";
 import { loadLinks } from "cli/src/links-store";
-import { dialog, ipcMain, shell } from "electron";
-import { BRIDGE_CHANNELS, type BridgeFolder, isValidWorkspaceId } from "./bridge";
+import { dialog, ipcMain, type IpcMainInvokeEvent, shell } from "electron";
+import {
+  BRIDGE_CHANNELS,
+  type BridgeFolder,
+  isValidWorkspaceId,
+  isWorkspacePageSender,
+} from "./bridge";
 import { promptForNewLocation } from "./relocate-prompt";
 
 // The main-process half of the bridge. The page can ASK for these; it cannot do
@@ -28,7 +33,24 @@ export interface BridgeActions {
   connectFolder(workspaceId: string): Promise<void>;
   /** Refresh the tray after the registry changes. */
   refresh(): Promise<void>;
+  /** Sign out of the app, as the menu bar's "Sign Out" does. */
+  signOut(): Promise<void>;
+  /** The workspace window and the web app origin it was opened for, or null. */
+  workspaceWindow(): { webContents: Electron.WebContents; appOrigin: string } | null;
 }
+
+/** Where an IPC call came from: the frame's URL, and whether it is the top frame. */
+function senderFrame(e: IpcMainInvokeEvent): { frameUrl: string; isTopFrame: boolean } {
+  try {
+    const frame = e.senderFrame;
+    return frame ? { frameUrl: frame.url, isTopFrame: frame.parent === null } : NO_FRAME;
+  } catch {
+    // A frame that navigated away or was destroyed throws on access.
+    return NO_FRAME;
+  }
+}
+
+const NO_FRAME = { frameUrl: "", isTopFrame: false };
 
 export function registerBridgeHandlers(actions: BridgeActions): void {
   // READ — basenames only. The page never learns a path.
@@ -87,6 +109,23 @@ export function registerBridgeHandlers(actions: BridgeActions): void {
     }
     // Refresh either way: a partial move still changed the registry.
     await actions.refresh();
+  });
+
+  // REQUEST — sign out. The one request with no dialog: it takes nothing from the
+  // page, and what it does is what script on these pages could already do with
+  // the session (end it, revoke the folders' keys), plus pausing the folders. It
+  // is still held to the window's top frame on a page that is given the bridge.
+  ipcMain.handle(BRIDGE_CHANNELS.signOut, async (e) => {
+    const win = actions.workspaceWindow();
+    const ok = isWorkspacePageSender(
+      { fromWorkspaceWindow: e.sender === win?.webContents, ...senderFrame(e) },
+      win?.appOrigin ?? null,
+    );
+    if (!ok) {
+      console.warn("[bridge] refused a sign-out request from outside the workspace window");
+      return;
+    }
+    await actions.signOut();
   });
 
   // REQUEST — reveal in Finder. Read-only, but still resolved from the registry

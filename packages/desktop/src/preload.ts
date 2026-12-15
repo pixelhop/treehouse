@@ -18,9 +18,11 @@ import {
 // anything crosses into the page's world — nothing here leaks a Node primitive.
 //
 // Every method is a request to the main process. None of them does the work: the
-// handlers on the other side perform it, and every mutation goes through a native
-// dialog the user answers. So the worst a compromised page can do with this is
-// make a dialog appear.
+// handlers on the other side perform it, and every mutation but sign-out goes
+// through a native dialog the user answers. Sign-out takes nothing from the page
+// and does what the page's session could already do, plus pausing the app's
+// folders (see bridge.ts). So the worst a compromised page can do with this is
+// make a dialog appear, or sign the person out.
 //
 // The trusted origins come from the shell, never from the page — a page asking
 // "am I allowed?" and being believed would defeat the check.
@@ -61,6 +63,7 @@ if (appOrigin !== null && mayExposeBridge(window.location.origin, appOrigin)) {
       ipcRenderer.invoke(BRIDGE_CHANNELS.changeFolder, workspaceId),
     revealFolder: (workspaceId: string): Promise<void> =>
       ipcRenderer.invoke(BRIDGE_CHANNELS.revealFolder, workspaceId),
+    signOut: (): Promise<void> => ipcRenderer.invoke(BRIDGE_CHANNELS.signOut),
     ...(mayExposeOnboarding(window.location.origin) ? { onboarding } : {}),
   } satisfies TreehouseBridge);
 }

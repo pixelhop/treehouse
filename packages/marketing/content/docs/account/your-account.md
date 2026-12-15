@@ -25,7 +25,9 @@ You get a workspace of your own straight away. If you're asked to **Pick a plan*
 
 To sign in, go to [app.trytree.house/sign-in](https://app.trytree.house/sign-in), enter your email and password and select **Climb in**, or use **GitHub** or **Google**.
 
-To sign out, open the account menu at the bottom of the sidebar and choose **Sign out**. That signs out this browser. The desktop app has its own **Sign Out** in the menu bar menu (see [manage synced folders](/docs/desktop/manage-synced-folders)).
+To sign out, open the account menu at the bottom of the sidebar and choose **Sign out**. In a browser, that signs out this browser.
+
+In the desktop app, it signs the app out, the same as **Sign Out** in the menu bar menu: every folder the app syncs stops syncing and its key is revoked, so nobody who uses the computer after you keeps syncing your workspaces. Your files stay where they are. See [manage synced folders](/docs/desktop/manage-synced-folders).
 
 ## Reset a forgotten password
 

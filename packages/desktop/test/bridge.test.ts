@@ -6,6 +6,7 @@ import {
   BRIDGE_VERSION,
   isOnboardingSender,
   isValidWorkspaceId,
+  isWorkspacePageSender,
   mayExposeBridge,
   mayExposeOnboarding,
   ONBOARDING_CHANNELS,
@@ -107,8 +108,48 @@ describe("BRIDGE_CHANNELS", () => {
     }
   });
 
-  it("is at version 2, the one with the set-up screen", () => {
-    expect(BRIDGE_VERSION).toBe(2);
+  it("is at version 3, the one that signs out", () => {
+    expect(BRIDGE_VERSION).toBe(3);
+    expect(BRIDGE_CHANNELS.signOut).toBe("treehouse:sign-out");
+  });
+});
+
+// Signing out has no dialog, so main checks where the request came from: the
+// workspace window's top frame, on a page that is given the bridge at all.
+
+describe("isWorkspacePageSender", () => {
+  const APP = "https://treehouse.pixelhop.io";
+  const bundle = {
+    fromWorkspaceWindow: true,
+    isTopFrame: true,
+    frameUrl: "treehouse-app://app/w/abc/notes.md",
+  };
+
+  it("accepts the top frame of the workspace window on the bundled UI or the web app", () => {
+    expect(isWorkspacePageSender(bundle, APP)).toBe(true);
+    expect(isWorkspacePageSender({ ...bundle, frameUrl: `${APP}/plans` }, APP)).toBe(true);
+  });
+
+  it("refuses another window or a subframe", () => {
+    expect(isWorkspacePageSender({ ...bundle, fromWorkspaceWindow: false }, APP)).toBe(false);
+    expect(isWorkspacePageSender({ ...bundle, isTopFrame: false }, APP)).toBe(false);
+  });
+
+  it("refuses a page the bridge is not given: the API, another site, an opaque frame", () => {
+    for (const frameUrl of [
+      "https://treehouse-api.pixelhop.io/api/health",
+      "https://evil.example/",
+      "treehouse-app://other/w/abc",
+      "about:blank",
+      "data:text/html,x",
+      "",
+    ]) {
+      expect(isWorkspacePageSender({ ...bundle, frameUrl }, APP), frameUrl).toBe(false);
+    }
+  });
+
+  it("refuses everything when the window's web origin is unknown", () => {
+    expect(isWorkspacePageSender(bundle, null)).toBe(false);
   });
 });
 

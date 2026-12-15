@@ -174,7 +174,8 @@ Exactly **one healthy daemon** must survive every combination.
 - ☐ **Quit (sync continues)** closes the UI but leaves the daemon running; **Pause
   syncing** stops engines.
 - ☐ Sign out → opening the workspace window **prompts for sign-in again** (partition
-  cleared) and local files are intact (AE2).
+  cleared) and local files are intact (AE2). Every folder shows **Paused**, and signing
+  in again as anyone leaves them paused until Re-authenticate or Resume Syncing.
 - ☐ **Show Logs in Finder** opens `~/Library/Logs/Treehouse/`, which holds `daemon.log`,
   `app.log` and (once the updater has run) `updater.log`. Double-clicking a `.log` opens
   it in Console.app.
@@ -405,6 +406,16 @@ need the packaged app, Finder or the Dock.
 - ☐ **Out-of-date server.** Against a server below the app's minimum level, the window
   shows "This server needs updating", naming the host. After the server is updated,
   **Try again** opens the workspace.
+- ☐ **Signing out in the window updates the menu bar.** Sign out from the sidebar's
+  account menu with a folder syncing. The window goes to sign-in at once, with no
+  prompt, and the menu bar then shows each folder as **Paused**. Sign out from a web
+  page in the window (an invite, `/plans`) and the menu bar shows the same.
+- ☐ **A key that could not be revoked is reported.** With a folder whose key the app
+  cannot revoke (its `.treehouse/config.json` made unreadable, or the server refusing
+  the revocation), sign out from the window or the menu bar. A native dialog says
+  "Signed out, but some access keys are still active" and how many; after **OK** the
+  window is on sign-in and the folder is paused. The CDP harness sees the dialog only
+  through its mailbox, so check its wording, buttons and focus on a packaged build.
 - ☐ **No server, no sign-out.** Turn the network off with the workspace open, then
   quit and reopen the app. The window shows "Can't reach Treehouse", naming the server,
   not sign-in, and no folder is paused. Turn the network on and bring the window to
