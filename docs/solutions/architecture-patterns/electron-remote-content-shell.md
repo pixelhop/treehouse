@@ -268,7 +268,8 @@ Who asked decides what the request needs (`signOutRequester` in `bridge.ts`):
   sessions the partition holds. Script on a page from one server can already end that
   server's session and revoke that account's keys, but it has no hold on another
   server's. Without the dialog, a compromised page from server A could stop the folders
-  that sync with server B. With it, the most the page can do is make the dialog appear.
+  that sync with server B. With it, the most the page can do is make the dialog appear,
+  and only one: a request made while another is under way joins it (`oneAtATime`).
 - **Anything else is refused** and logged as `[bridge] refused…`: another window, a
   subframe (which gets no preload anyway), a page the bridge is not exposed on.
 

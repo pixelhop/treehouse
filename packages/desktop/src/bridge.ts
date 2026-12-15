@@ -156,6 +156,20 @@ export function signOutRequester(
   return origin === BUNDLE_ORIGIN ? "app" : "web";
 }
 
+/**
+ * A runner that lets one run be under way at a time: a call made while one is
+ * joins it and gets its answer. Sign-out uses it, so a page that asks again
+ * while the first request waits on its dialog, or on the sign-out itself,
+ * raises no second dialog and starts no second sign-out.
+ */
+export function oneAtATime<T>(): (start: () => Promise<T>) => Promise<T> {
+  let underWay: Promise<T> | null = null;
+  return (start) =>
+    (underWay ??= start().finally(() => {
+      underWay = null;
+    }));
+}
+
 /** Whether the set-up namespace may be exposed to a page on this origin. */
 export function mayExposeOnboarding(pageOrigin: string): boolean {
   return pageOrigin === BUNDLE_ORIGIN;

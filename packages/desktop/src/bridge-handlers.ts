@@ -2,7 +2,13 @@ import { basename } from "node:path";
 import { relocateFolder } from "cli/src/relocate";
 import { loadLinks } from "cli/src/links-store";
 import { dialog, ipcMain, type IpcMainInvokeEvent, shell } from "electron";
-import { BRIDGE_CHANNELS, type BridgeFolder, isValidWorkspaceId, signOutRequester } from "./bridge";
+import {
+  BRIDGE_CHANNELS,
+  type BridgeFolder,
+  isValidWorkspaceId,
+  oneAtATime,
+  signOutRequester,
+} from "./bridge";
 import { promptForNewLocation } from "./relocate-prompt";
 
 // The main-process half of the bridge. The page can ASK for these; it cannot do
@@ -136,15 +142,19 @@ export function registerBridgeHandlers(actions: BridgeActions): void {
   // does. A web page in the window is remote content, so it gets what every
   // other request from a page gets: a native dialog the person answers. Anything
   // else is refused. The page learns only whether the person is now signed out,
-  // so it stays put when they are not.
+  // so it stays put when they are not. A request made while one is under way
+  // joins it: no second dialog, no second sign-out.
+  const signOutOnce = oneAtATime<boolean>();
   ipcMain.handle(BRIDGE_CHANNELS.signOut, async (e): Promise<boolean> => {
     const from = signOutSender(e, actions);
     if (from === null) {
       console.warn("[bridge] refused a sign-out request from outside the workspace window");
       return false;
     }
-    if (from === "web" && !(await confirmSignOut())) return false;
-    return actions.signOut();
+    return signOutOnce(async () => {
+      if (from === "web" && !(await confirmSignOut())) return false;
+      return actions.signOut();
+    });
   });
 
   // REQUEST — reveal in Finder. Read-only, but still resolved from the registry

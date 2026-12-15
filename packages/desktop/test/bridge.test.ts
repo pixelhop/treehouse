@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   APP_ORIGIN_ARG,
   appOriginFromArgv,
@@ -9,6 +9,7 @@ import {
   signOutRequester,
   mayExposeBridge,
   mayExposeOnboarding,
+  oneAtATime,
   ONBOARDING_CHANNELS,
   parseKeyLimits,
 } from "../src/bridge";
@@ -153,6 +154,30 @@ describe("signOutRequester", () => {
 
   it("refuses everything when the window's web origin is unknown", () => {
     expect(signOutRequester(bundle, null)).toBeNull();
+  });
+});
+
+// A page can ask to sign out again while the first request is still waiting on
+// its dialog, or on the sign-out itself. The second request joins the first.
+
+describe("oneAtATime", () => {
+  it("joins a run that is under way instead of starting another", async () => {
+    const run = oneAtATime<boolean>();
+    let finish!: (signedOut: boolean) => void;
+    const start = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    const answers = [run(start), run(start), run(start)];
+    expect(start).toHaveBeenCalledTimes(1);
+    finish(false);
+    expect(await Promise.all(answers)).toEqual([false, false, false]);
+  });
+
+  it("starts afresh once the run has ended, whichever way it ended", async () => {
+    const run = oneAtATime<boolean>();
+    expect(await run(async () => true)).toBe(true);
+    await expect(run(() => Promise.reject(new Error("no")))).rejects.toThrow("no");
+    const start = vi.fn(async () => false);
+    expect(await run(start)).toBe(false);
+    expect(start).toHaveBeenCalledTimes(1);
   });
 });
 
