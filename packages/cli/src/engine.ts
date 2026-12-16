@@ -1,4 +1,4 @@
-import { ApiClient, AuthError, type RemoteChange } from "./api-client";
+import { ApiClient, AuthError, type RemoteChange, unreachable } from "./api-client";
 import type { Config } from "./config";
 import { loadCursor, saveCursor } from "./cursor-store";
 import { type IndexMap, loadIndex, saveIndex } from "./index-store";
@@ -267,6 +267,11 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   // A path's event couldn't be judged alone (see applyHint): the next poll
   // runs a full pass, which sees every name the server has.
   let passWanted = false;
+  // A drain couldn't reach the server, so local changes it knows of didn't go
+  // up and its hints are gone. The full pass that passWanted asks for finds
+  // them on disk; until it has run, the folder doesn't read as synced and
+  // further local hints aren't sent one by one into the outage.
+  let cutOff = false;
 
   // Reported folder state, deduped: onState fires only on an actual transition,
   // so an idle caught-up engine doesn't re-emit `synced` every poll.
@@ -409,26 +414,15 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     const namesake = namesakes();
     // False when the folder stopped being this one during the path.
     const reconcileOne = async (path: string, hint: Hint): Promise<boolean> => {
+      if (cutOff && "local" in hint) return true; // the coming pass sends it
       try {
         if (!(await applyHint(ctx, path, hint, namesake))) return true;
         indexDirty = true;
-        // Some paths end without throwing but unapplied: changed during the
-        // download, say. They hold the cursor like a throw does, unless they
-        // are standing conditions that no retry changes.
-        const failed = ctx.summary.failed.findLast((f) => f.path === path);
-        if (failed) {
-          if (!failed.standing) failures += 1;
-          noteFailure(path, failed.reason);
-        } else if (!("local" in hint)) {
-          // A `local` hint knows nothing of the remote side, so for a path whose
-          // download failed it is a no-op, not a success; a full pass clears it.
-          noteSuccess(path);
-        }
+        failures += unapplied(ctx, path, hint);
       } catch (e) {
         if (e instanceof FolderChangedError) return false;
         failures += 1;
-        if (e instanceof AuthError) authFailure ??= e;
-        noteFailure(path, errMsg(e));
+        authFailure ??= threw(path, e);
       }
       return true;
     };
@@ -456,8 +450,40 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // Transfer done: settle back to idle. A non-auth failure leaves the drain to
     // be retried, but the folder is still "synced" from the user's view (the
     // poller's own error reporting owns the transient unhappy paths).
-    report({ state: "synced" });
+    settle();
     return failures;
+  }
+
+  // Some paths end without throwing but unapplied: changed during the
+  // download, say. They hold the cursor like a throw does (1), unless they are
+  // standing conditions that no retry changes.
+  function unapplied(ctx: SyncContext, path: string, hint: Hint): number {
+    const failed = ctx.summary.failed.findLast((f) => f.path === path);
+    if (failed) {
+      noteFailure(path, failed.reason);
+      return failed.standing ? 0 : 1;
+    }
+    // A `local` hint knows nothing of the remote side, so for a path whose
+    // download failed it is a no-op, not a success; a full pass clears it.
+    if (!("local" in hint)) noteSuccess(path);
+    return 0;
+  }
+
+  /** A path's apply threw: note why, and hand back a lost sign-in. */
+  function threw(path: string, e: unknown): AuthError | undefined {
+    // Not this file's fault, and not logged per file (an offline burst is
+    // thousands): the poll says the server is unreachable.
+    if (unreachable(e)) {
+      cutOff = passWanted = true;
+      return undefined;
+    }
+    noteFailure(path, errMsg(e));
+    return e instanceof AuthError ? e : undefined;
+  }
+
+  /** Idle again, unless local changes are known not to have gone up. */
+  function settle(): void {
+    report(cutOff ? { state: "error", reason: "waiting to reconnect" } : { state: "synced" });
   }
 
   function failAuth(e: AuthError): never {
@@ -587,7 +613,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     const summary = await fullSync();
     if (summary.rootLost || stopped || dirIdentity(root) !== dir) return undefined;
     syncedDir = dir;
-    passWanted = false;
+    passWanted = cutOff = false;
     const retrying = summary.failed.some((f) => !f.standing);
     const replay = !first && retrying && headBefore - cursor < PAGE_LIMIT;
     if (!replay) cursor = Math.max(cursor, headBefore);
@@ -734,7 +760,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     const full = failures === 0 && advanceCursor(changes, head, nextSeq);
     // Caught up (no more to drain) → settle to idle. When `full`, more pages
     // remain — stay in whatever transferring state the drain reported.
-    if (!full) report({ state: "synced" });
+    if (!full) settle();
     return { applied, head, full, failed: failures };
   }
 
@@ -749,6 +775,9 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         if (folderOk() && (await fullPass())) log("periodic reconcile complete");
       });
     } catch (e) {
+      // Started, or due, while the server was down: the first poll that gets
+      // through runs it, rather than the next interval.
+      if (unreachable(e)) passWanted = true;
       log(`periodic reconcile failed: ${errMsg(e)}`);
     }
   }

@@ -96,7 +96,10 @@ class FakeServer {
   readOnly?: string;
   /** Every request the read-only refusal answered: what a retry loop would inflate. */
   refusals = 0;
+  /** How often the whole workspace was listed: one per full pass. */
+  listCalls = 0;
   list() {
+    this.listCalls += 1;
     return Promise.resolve(
       [...this.files].map(([path, f]) => ({
         path,
@@ -130,8 +133,11 @@ class FakeServer {
     const f = this.files.get(path);
     return Promise.resolve(f ? { body: once(f.bytes), version: f.version } : null);
   }
+  /** Paths whose upload the server answers with a 500 every time. */
+  failPutAlways = new Set<string>();
   put(path: string, bytes: Uint8Array, opts: { create: true } | { baseVersion: number }) {
     if (this.failTransfersWith) return Promise.reject(this.failTransfersWith);
+    if (this.failPutAlways.has(path)) return Promise.reject(new Error(`put ${path} failed: 500`));
     if (this.readOnly) {
       this.refusals += 1;
       return Promise.resolve({ ok: false as const, refused: this.readOnly });
@@ -1859,6 +1865,153 @@ describe("second review: drains", () => {
 
     expect(r.failed).toBe(1);
     expect(loadCursor(root)).toBe(before);
+  });
+});
+
+// Changes made while the server couldn't be reached went up only at the next
+// periodic pass: the drain's hints failed and were dropped, and it said synced.
+describe("changes made while the server can't be reached", () => {
+  class Scripted extends EventEmitter {
+    close() {
+      return Promise.resolve();
+    }
+  }
+  const engineOn = (server: FakeServer, root: string, states: EngineState[] = []) => {
+    const watchers: Scripted[] = [];
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: (() => {
+        const w = new Scripted();
+        watchers.push(w);
+        setImmediate(() => w.emit("ready"));
+        return w as unknown as FSWatcher;
+      }) as never,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+      onState: (s) => states.push(s),
+    });
+    return { engine, watchers };
+  };
+  const setup = async (seed: Record<string, string>) => {
+    const server = new FakeServer();
+    for (const [n, c] of Object.entries(seed)) server.seed(n, c);
+    const root = tmp();
+    const states: EngineState[] = [];
+    const { engine, watchers } = engineOn(server, root, states);
+    await engine.start();
+    await engine.pollOnce();
+    const local = (event: string, name: string) => watchers[0]?.emit(event, join(root, name));
+    return { server, root, states, engine, local };
+  };
+  // What fetch throws when nothing answers.
+  const noAnswer = () =>
+    Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3000"), {
+        code: "ECONNREFUSED",
+      }),
+    });
+  const onServer = (server: FakeServer, path: string) =>
+    server.files.has(path) ? Buffer.from(server.files.get(path)!.bytes).toString() : undefined;
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+
+  it("sends an edit, a new file and a removal made in an outage on the first poll after it", async () => {
+    const { server, root, states, engine, local } = await setup({ "a.md": "v1", "b.md": "v1" });
+    server.failChangesWith = server.failTransfersWith = noAnswer();
+    writeFileSync(join(root, "a.md"), "edited");
+    writeFileSync(join(root, "c.md"), "new");
+    rmSync(join(root, "b.md"));
+    local("change", "a.md");
+    local("add", "c.md");
+    local("unlink", "b.md");
+    await expect(engine.pollOnce()).rejects.toThrow(/fetch failed/);
+    server.failChangesWith = server.failTransfersWith = undefined;
+    await engine.pollOnce();
+    await engine.stop();
+
+    expect([onServer(server, "a.md"), onServer(server, "c.md"), onServer(server, "b.md")]).toEqual([
+      "edited",
+      "new",
+      undefined,
+    ]);
+    expect(states.at(-1)?.state).toBe("synced");
+  });
+
+  it("sends an edit that failed between two good polls, not saying synced meanwhile", async () => {
+    const { server, root, states, engine, local } = await setup({ "a.md": "v1" });
+    server.failTransfersWith = noAnswer();
+    writeFileSync(join(root, "a.md"), "edited");
+    local("change", "a.md");
+    await settle();
+    const meanwhile = states.at(-1)?.state;
+    server.failTransfersWith = undefined;
+    await engine.pollOnce();
+    await engine.stop();
+
+    expect(meanwhile).not.toBe("synced");
+    expect(onServer(server, "a.md")).toBe("edited");
+    expect(states.at(-1)?.state).toBe("synced");
+  });
+
+  it("sends what changed while the daemon was stopped and started in an outage", async () => {
+    const { server, root, engine } = await setup({ "a.md": "v1" });
+    await engine.stop();
+    writeFileSync(join(root, "a.md"), "edited");
+    server.failChangesWith = noAnswer();
+    const again = engineOn(server, root).engine;
+    await again.start();
+    await again.pollOnce().catch(() => {}); // after start's own attempts
+    server.failChangesWith = undefined;
+    await again.pollOnce();
+    await again.stop();
+
+    expect(onServer(server, "a.md")).toBe("edited");
+  });
+
+  it("sends 5,000 files changed in an outage with one pass, not one try each meanwhile", async () => {
+    const { server, root, engine, local } = await setup({});
+    server.failChangesWith = server.failTransfersWith = noAnswer();
+    const put = server.put.bind(server);
+    let tries = 0;
+    server.put = ((...args: Parameters<FakeServer["put"]>) => {
+      tries += 1;
+      return put(...args);
+    }) as never;
+    const names = Array.from({ length: 5000 }, (_, i) => `f${i}.md`);
+    for (const n of names) writeFileSync(join(root, n), n);
+    for (const n of names) local("add", n);
+    await engine.pollOnce().catch(() => {});
+    const offlineTries = tries;
+    const lists = server.listCalls;
+    server.failChangesWith = server.failTransfersWith = undefined;
+    await engine.pollOnce();
+    await engine.stop();
+
+    expect(offlineTries).toBeLessThanOrEqual(16);
+    expect(server.listCalls - lists).toBe(1);
+    expect(names.filter((n) => onServer(server, n) !== n)).toEqual([]);
+  });
+
+  it("doesn't let one file the server fails bring a full pass each poll or hold the cursor", async () => {
+    const { server, root, engine, local } = await setup({ "bad.md": "v1" });
+    server.failPutAlways.add("bad.md");
+    writeFileSync(join(root, "bad.md"), "edited");
+    local("change", "bad.md");
+    await settle();
+    const lists = server.listCalls;
+    for (let i = 0; i < 10; i++) {
+      server.seed(`r${i}.md`, "theirs");
+      await engine.pollOnce();
+    }
+    const caughtUp = loadCursor(root) === server.seq;
+    writeFileSync(join(root, "good.md"), "mine");
+    local("add", "good.md");
+    await settle();
+    await engine.stop();
+
+    expect(server.listCalls).toBe(lists);
+    expect(caughtUp).toBe(true);
+    expect(existsSync(join(root, "r9.md"))).toBe(true);
+    expect(onServer(server, "good.md")).toBe("mine");
   });
 });
 
