@@ -123,7 +123,13 @@ curl -X PUT https://api.trytree.house/api/workspaces/$WS/files/Inbox/idea.md \
 ```json
 {
   "entries": [
-    { "path": "Projects/plan.md", "size": 1204, "contentType": "text/markdown", "version": 3 }
+    {
+      "path": "Projects/plan.md",
+      "size": 1204,
+      "contentType": "text/markdown",
+      "version": 3,
+      "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    }
   ],
   "icons": { "Projects": "📁" },
   "orders": { "Projects/plan.md": 0 },
@@ -132,7 +138,7 @@ curl -X PUT https://api.trytree.house/api/workspaces/$WS/files/Inbox/idea.md \
 }
 ```
 
-Omit `prefix` for the whole workspace. Entries include `.keep` files, the hidden placeholders that keep empty folders in place. `privatePaths` lists items that are private to you. `limit` and `cursor` are accepted for forward compatibility but currently have no effect, and `nextCursor` is always `null`. If you page, keep requesting until `nextCursor` is `null`.
+Omit `prefix` for the whole workspace. `hash` is the SHA-256 of the file's bytes, in hex: compare it with a copy you hold to see whether the bytes differ. Entries include `.keep` files, the hidden placeholders that keep empty folders in place. `privatePaths` lists items that are private to you. `limit` and `cursor` are accepted for forward compatibility but currently have no effect, and `nextCursor` is always `null`. If you page, keep requesting until `nextCursor` is `null`.
 
 ### Move a file
 

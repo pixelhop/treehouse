@@ -57,7 +57,12 @@ export default fileRoute(async (event) => {
   // Fetch ACLs once and reuse them for both the entry filter (inside the service)
   // and the caller's own `privatePaths` — a single query, not two.
   const acls = await listWorkspaceAcls(ws.id);
-  const listed = await useFileService().list(ws.id, prefix, access, acls);
+  // `hash` (the sha256 of the bytes) lets a synced folder see a file recreated
+  // under a version number it already holds, which history from before
+  // versions carried on past a delete can contain.
+  const listed = (await useFileService().list(ws.id, prefix, access, acls)).map(
+    ({ contentHash, ...e }) => ({ ...e, hash: contentHash }),
+  );
   const entries = await withFileDetails(listed, ws.id, ctx.userId, query.details === "1");
 
   const { icons, orders } = await visibleMeta(ws.id, acls, access);

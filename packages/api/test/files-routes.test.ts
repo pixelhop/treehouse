@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import { useTempBlobDir } from "./blob-env";
 import { serverAvailable } from "./env";
@@ -539,6 +540,25 @@ describe.skipIf(!serverUp)("file routes (HTTP)", () => {
     expect(res.status).toBe(401);
   });
 
+  it("list gives each file's hash, the sha256 of its bytes, for sync clients", async () => {
+    // A synced folder compares it with its baseline: the same version holding
+    // other bytes is a file recreated under a number the folder already knows.
+    const { ws, key } = await setup();
+    const h = { "x-api-key": key, "content-type": "text/markdown", "if-none-match": "*" };
+    await fetch(`${BASE}/api/workspaces/${ws.id}/files/h.md`, {
+      method: "PUT",
+      headers: h,
+      body: "hashed",
+    });
+
+    const listed = (await (
+      await fetch(`${BASE}/api/workspaces/${ws.id}/list`, { headers: { "x-api-key": key } })
+    ).json()) as { entries: Record<string, unknown>[] };
+    const entry = listed.entries.find((e) => e.path === "h.md");
+    expect(entry?.hash).toBe(createHash("sha256").update("hashed").digest("hex"));
+    expect(entry).not.toHaveProperty("contentHash");
+  });
+
   it("list returns nextCursor: null and accepts reserved limit/cursor params (U3)", async () => {
     const { ws, key } = await setup();
     const h = { "x-api-key": key, "content-type": "text/markdown", "if-none-match": "*" };
@@ -585,9 +605,11 @@ describe.skipIf(!serverUp)("file routes (HTTP)", () => {
         ).json()) as { entries: Entry[] }
       ).entries.find((e) => e.path === "a.md");
 
-    // Sync clients list constantly and get the lean shape they always had.
+    // Sync clients list constantly and get the lean shape they always had,
+    // plus the hash they compare with their baseline.
     expect(Object.keys((await list("")) ?? {}).sort()).toEqual([
       "contentType",
+      "hash",
       "path",
       "size",
       "version",
