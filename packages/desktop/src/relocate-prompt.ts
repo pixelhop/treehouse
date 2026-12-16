@@ -1,10 +1,11 @@
 import { basename, dirname, join } from "node:path";
-import { dialog } from "electron";
+import { showOpenInFront } from "./front";
 
 // Asking where a synced folder should move to.
 //
 // Shared by the menubar and the bridge so the two cannot drift into asking the
-// question differently — the answer determines where a user's files end up.
+// question differently — the answer determines where a user's files end up. In
+// front of every other app, because the menu bar is one of the places it's asked.
 //
 // A SAVE dialog was the first attempt, because it returns an unambiguous new
 // path. It reads wrong: a save sheet with a filename field is the UI for writing
@@ -28,7 +29,7 @@ import { dialog } from "electron";
  */
 export async function promptForNewLocation(currentRoot: string): Promise<string | null> {
   const name = basename(currentRoot);
-  const { canceled, filePaths } = await dialog.showOpenDialog({
+  const { canceled, filePaths } = await showOpenInFront({
     // Start where the folder lives now. Without a `defaultPath`, Electron 43+
     // opens every file dialog in ~/Downloads (it used to let macOS reopen the
     // last-used directory), which is the least likely home for a synced folder.
