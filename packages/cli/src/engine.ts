@@ -472,8 +472,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   /** A path's apply threw: note why, and hand back a lost sign-in. */
   function threw(path: string, e: unknown): AuthError | undefined {
     // Not this file's fault, and not logged per file (an offline burst is
-    // thousands): the poll says the server is unreachable.
-    if (unreachable(e)) {
+    // thousands): the poll says the server is unreachable. Unless a full pass
+    // got through and this file still failed (it always times out, say): asking
+    // for another pass would run one on every poll, for as long as it fails.
+    if (unreachable(e) && !failing.has(path)) {
       cutOff = passWanted = true;
       return undefined;
     }
@@ -668,6 +670,8 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
           });
         } else {
           report({ state: "error", reason: "waiting to reconnect" });
+          // Files a pass failed on may have failed because of this outage.
+          if (unreachable(e) && failing.size > 0) passWanted = true;
         }
         throw e;
       }

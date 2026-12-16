@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { FSWatcher } from "chokidar";
 import { describe, expect, it } from "vite-plus/test";
 import { once } from "../src/streams";
-import { AuthError, type ApiClient, type RemoteChange } from "../src/api-client";
+import { AuthError, type ApiClient, type RemoteChange, UnavailableError } from "../src/api-client";
 import type { SyncNotice } from "../src/sync-core";
 import type { Config } from "../src/config";
 import { loadCursor, saveCursor } from "../src/cursor-store";
@@ -135,9 +135,11 @@ class FakeServer {
   }
   /** Paths whose upload the server answers with a 500 every time. */
   failPutAlways = new Set<string>();
+  failPutAlwaysWith?: Error;
   put(path: string, bytes: Uint8Array, opts: { create: true } | { baseVersion: number }) {
     if (this.failTransfersWith) return Promise.reject(this.failTransfersWith);
-    if (this.failPutAlways.has(path)) return Promise.reject(new Error(`put ${path} failed: 500`));
+    if (this.failPutAlways.has(path))
+      return Promise.reject(this.failPutAlwaysWith ?? new Error(`put ${path} failed: 500`));
     if (this.readOnly) {
       this.refusals += 1;
       return Promise.resolve({ ok: false as const, refused: this.readOnly });
@@ -2012,6 +2014,45 @@ describe("changes made while the server can't be reached", () => {
     expect(caughtUp).toBe(true);
     expect(existsSync(join(root, "r9.md"))).toBe(true);
     expect(onServer(server, "good.md")).toBe("mine");
+  });
+
+  it("doesn't take one file that always times out for an outage", async () => {
+    const { server, root, states, engine, local } = await setup({ "bad.md": "v1" });
+    server.failPutAlways.add("bad.md");
+    server.failPutAlwaysWith = new UnavailableError("put bad.md failed: 504");
+    writeFileSync(join(root, "bad.md"), "edited");
+    local("change", "bad.md");
+    await settle();
+    const lists = server.listCalls;
+    for (let i = 0; i < 10; i++) await engine.pollOnce();
+    writeFileSync(join(root, "good.md"), "mine");
+    local("add", "good.md");
+    await settle();
+    await engine.stop();
+
+    expect(server.listCalls - lists).toBe(1); // the first failure could be an outage
+    expect(states.at(-1)?.state).toBe("synced");
+    expect(onServer(server, "good.md")).toBe("mine");
+  });
+
+  it("sends what is left when the server goes away again during the catch-up", async () => {
+    const { server, root, engine, local } = await setup({ "a.md": "v1" });
+    server.failChangesWith = server.failTransfersWith = noAnswer();
+    writeFileSync(join(root, "a.md"), "edited");
+    writeFileSync(join(root, "b.md"), "new");
+    local("change", "a.md");
+    local("add", "b.md");
+    await engine.pollOnce().catch(() => {});
+    server.failChangesWith = undefined; // back for the list, gone for the transfers
+    await engine.pollOnce();
+    server.failChangesWith = noAnswer();
+    await engine.pollOnce().catch(() => {});
+    server.failChangesWith = server.failTransfersWith = undefined;
+    await engine.pollOnce();
+    await engine.stop();
+
+    expect(onServer(server, "a.md")).toBe("edited");
+    expect(onServer(server, "b.md")).toBe("new");
   });
 });
 
