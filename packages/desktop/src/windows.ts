@@ -8,6 +8,7 @@ import {
   isBundleApiPage,
 } from "./bundle-urls";
 import { failedDownloadDetail } from "./downloads";
+import { showMessageInFront } from "./front";
 import { sameServer, type TrustedOrigins } from "./origins";
 import {
   isAllowedFrameNavigation,
@@ -216,6 +217,7 @@ export function loadInWorkspaceWindow(url: string, origins: TrustedOrigins): Bro
   if (win.webContents.getURL() && win.webContents.getURL() !== url) void win.loadURL(url);
   return win;
 }
+
 /**
  * After a sign-out the window's page didn't ask for (the menu bar's Sign Out),
  * take the window to the bundle's sign-in page. Wiping the session doesn't
@@ -261,16 +263,19 @@ async function leaveFor(win: BrowserWindow, url: string, force: boolean): Promis
 
 async function discardUnsavedChanges(win: BrowserWindow): Promise<boolean> {
   if (win.isDestroyed()) return false;
-  const { response } = await dialog.showMessageBox(win, {
-    type: "warning",
-    title: "Treehouse",
-    message: "Discard unsaved changes?",
-    detail:
-      "You're signed out, so your changes to this file can't be saved any more. " +
-      "Cancel keeps them on screen so you can copy them.",
-    buttons: ["Discard Changes", "Cancel"],
-    defaultId: 0,
-    cancelId: 1,
-  });
+  const { response } = await showMessageInFront(
+    {
+      type: "warning",
+      title: "Treehouse",
+      message: "Discard unsaved changes?",
+      detail:
+        "You're signed out, so your changes to this file can't be saved any more. " +
+        "Cancel keeps them on screen so you can copy them.",
+      buttons: ["Discard Changes", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+    },
+    win,
+  );
   return response === 0;
 }

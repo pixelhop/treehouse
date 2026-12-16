@@ -77,6 +77,7 @@ export function needsTrustPrompt(appOrigin: string, linkedOrigins: string[] = []
   if (o === null) return true; // unparseable → prompt (and it will fail validation)
   return !linkedOrigins.some((l) => normalizeOrigin(l) === o);
 }
+
 /**
  * The server to open the window on when `appOrigin` can't be asked for its API
  * address right now (it is down, or this Mac is offline): the API address
@@ -103,6 +104,7 @@ export function recordedServer(
   }
   return null;
 }
+
 /**
  * The web app origin to open the window for: `preferred` (a link's own) when
  * this Mac trusts it, else the first trusted one, else the default. A link is

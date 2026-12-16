@@ -37,19 +37,33 @@ const host = hostOf(webApp.serverAddress);
 const checking = ref(false);
 const stillUnreachable = ref(false);
 
+/** The screen is gone; a late answer must not navigate again. */
+let left = false;
 /** How often the screen asks by itself. */
 const ASK_EVERY_MS = 10_000;
 
-async function tryAgain(quietly = false) {
+async function tryAgain() {
   if (checking.value) return;
   checking.value = true;
   try {
-    const answer = await askSession(() => authClient.getSession());
-    if (answer !== "unreachable") await carryOn(answer);
-    else if (!quietly) stillUnreachable.value = true;
+    if (!(await carryOnIfAnswered())) stillUnreachable.value = true;
   } finally {
     checking.value = false;
   }
+}
+
+/** Ask without showing it: the button would flicker to "Checking…" all day. */
+async function askQuietly() {
+  if (!checking.value) await carryOnIfAnswered();
+}
+
+/** Ask for the session, and carry on when the server answered. */
+async function carryOnIfAnswered(): Promise<boolean> {
+  const answer = await askSession(() => authClient.getSession());
+  if (answer === "unreachable") return false;
+  // An earlier question may have been answered, and left the screen, first.
+  if (!left) await carryOn(answer);
+  return true;
 }
 
 /** The server answered: on to where the person was going, or to sign-in. */
@@ -70,9 +84,10 @@ let timer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   window.addEventListener("online", onBack);
   window.addEventListener("focus", onBack);
-  timer = setInterval(() => void tryAgain(true), ASK_EVERY_MS);
+  timer = setInterval(() => void askQuietly(), ASK_EVERY_MS);
 });
 onBeforeUnmount(() => {
+  left = true;
   window.removeEventListener("online", onBack);
   window.removeEventListener("focus", onBack);
   clearInterval(timer);
@@ -96,7 +111,7 @@ onBeforeUnmount(() => {
           type="button"
           class="inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-fg transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="checking"
-          @click="tryAgain()"
+          @click="tryAgain"
         >
           {{ checking ? "Checking…" : "Try again" }}
         </button>

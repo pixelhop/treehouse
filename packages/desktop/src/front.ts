@@ -1,4 +1,4 @@
-import { app, dialog } from "electron";
+import { app, type BrowserWindow, dialog } from "electron";
 
 // Native dialogs that answer a menu bar click.
 //
@@ -16,12 +16,14 @@ function bringAppForward(): void {
   if (process.platform === "darwin") app.focus({ steal: true });
 }
 
-/** `dialog.showMessageBox`, in front of every other app. */
+/** `dialog.showMessageBox`, in front of every other app, attached to `parent`
+ * when there is one. */
 export function showMessageInFront(
   options: Electron.MessageBoxOptions,
+  parent?: BrowserWindow,
 ): Promise<Electron.MessageBoxReturnValue> {
   bringAppForward();
-  return dialog.showMessageBox(options);
+  return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
 }
 
 /** `dialog.showOpenDialog`, in front of every other app. */
