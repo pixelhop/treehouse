@@ -1,9 +1,10 @@
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AuthError } from "./api-client";
 import { configFingerprint, loadConfig } from "./config";
 import { createEngine, type Engine } from "./engine";
 import { serveIpc } from "./ipc";
+import { rotatingLog } from "./log-file";
 import { type Link, loadLinks } from "./links-store";
 import { ensureAppDir, ensureLogDir, logFilePath, pidPath } from "./paths";
 import { rootAlive, type SyncNotice } from "./sync-core";
@@ -62,12 +63,10 @@ export function isDaemonAlive(): boolean {
   }
 }
 
+let appendLog: ((line: string) => void) | undefined;
 function logLine(scope: string, msg: string): void {
-  try {
-    appendFileSync(logFilePath(), `${new Date().toISOString()} [${scope}] ${msg}\n`);
-  } catch {
-    // logging is best-effort
-  }
+  appendLog ??= rotatingLog(logFilePath());
+  appendLog(`${new Date().toISOString()} [${scope}] ${msg}\n`);
 }
 
 export async function runDaemon(): Promise<void> {
