@@ -74,6 +74,8 @@ export function readLastKnown(link: Link): DirStatus {
       since: "",
     };
   }
+  // So does where it is: a folder moved while the daemon was down took its file along.
+  last = { ...last, root: link.root, workspaceId: link.workspaceId };
   if (link.paused) return { ...last, state: "paused" };
   // Resumed since: it will start syncing once the daemon runs.
   if (last.state === "paused") return { ...last, state: "syncing" };

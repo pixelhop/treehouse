@@ -12,9 +12,10 @@ import { dirname, join } from "node:path";
  * Make `path` (and any missing parents) so a picker can open on it. Returns the
  * undo: it removes exactly the folders this call made, deepest first, and only
  * while they are still empty (Finder's `.DS_Store` aside). A folder that was
- * already there is never touched, and neither is one the person put anything in.
+ * already there is never touched, and neither is one the person put anything in,
+ * nor `keep`, the folder they chose, which can be a parent made here.
  */
-export function makeForPicker(path: string): () => void {
+export function makeForPicker(path: string): (keep?: string) => void {
   let first: string | undefined;
   try {
     first = mkdirSync(path, { recursive: true });
@@ -24,8 +25,8 @@ export function makeForPicker(path: string): () => void {
   }
   if (first === undefined) return () => {}; // it was already there
   const made = first;
-  return () => {
-    for (let dir = path; removeIfEmpty(dir) && dir !== made; dir = dirname(dir)) {
+  return (keep) => {
+    for (let dir = path; dir !== keep && removeIfEmpty(dir) && dir !== made; dir = dirname(dir)) {
       // keep climbing until the topmost folder this call made is gone
     }
   };

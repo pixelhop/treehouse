@@ -42,7 +42,9 @@ export function aggregateState(dirs: DirStatus[], running = true): AggregateStat
   if (states.includes("stopped")) return "stopped";
   if (states.some((s) => s === "transferring" || s === "syncing")) return "transferring";
   if (states.every((s) => s === "paused")) return "paused";
-  if (states.includes("synced")) return "synced";
+  // Every folder, not just one: a state this build doesn't know (from a newer
+  // daemon) must not be covered by a healthy folder next to it.
+  if (states.every((s) => s === "synced" || s === "paused")) return "synced";
   return "idle";
 }
 

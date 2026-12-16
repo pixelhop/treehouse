@@ -53,4 +53,11 @@ describe("makeForPicker", () => {
     expect(existsSync(join(h, "Treehouse", "Acme"))).toBe(false);
     expect(existsSync(join(h, "Treehouse", "Elsewhere"))).toBe(true);
   });
+
+  it("keeps the folder chosen, when that is a parent it made", () => {
+    const h = home();
+    makeForPicker(join(h, "Treehouse", "Acme"))(join(h, "Treehouse"));
+    expect(existsSync(join(h, "Treehouse", "Acme"))).toBe(false);
+    expect(existsSync(join(h, "Treehouse"))).toBe(true);
+  });
 });

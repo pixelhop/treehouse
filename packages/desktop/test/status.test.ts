@@ -134,6 +134,7 @@ describe("per-folder rendering", () => {
     expect(humanState(dir("frobnicating" as DirStatus["state"]))).toMatch(/error/i);
     // An unrecognised state is neutral for the aggregate icon (never a false green).
     expect(aggregateState([dir("frobnicating" as DirStatus["state"])])).toBe("idle");
+    expect(aggregateState([dir("synced"), dir("frobnicating" as DirStatus["state"])])).toBe("idle");
   });
 });
 
@@ -254,6 +255,14 @@ describe("daemon-down fallback", () => {
     write("paused");
     const resumed = readLastKnown({ root, workspaceId: "ws_9" });
     expect(humanState(resumed, false)).toBe("Sync isn't running");
+  });
+
+  it("says where the folder is now, not where it was when the daemon last ran", () => {
+    const root = mkdtempSync(join(tmpdir(), "th-folder-"));
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    const before = { root: "/h/Old/Acme", workspaceId: "ws_9", state: "paused", degraded: false };
+    writeFileSync(join(root, ".treehouse", "state.json"), JSON.stringify(before));
+    expect(readLastKnown({ root, workspaceId: "ws_9", paused: true }).root).toBe(root);
   });
 
   it("falls back to an error state when no state.json exists", () => {

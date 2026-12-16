@@ -37,33 +37,43 @@ const host = hostOf(webApp.serverAddress);
 const checking = ref(false);
 const stillUnreachable = ref(false);
 
-/** The screen is gone; a late answer must not navigate again. */
-let left = false;
 /** How often the screen asks by itself. */
 const ASK_EVERY_MS = 10_000;
+/** How long one question may take. Without a limit, one that never gets an
+ * answer would be the last: the others wait for it. */
+const ANSWER_WITHIN_MS = 15_000;
 
+/** The screen is gone; a late answer must not navigate again. */
+let left = false;
+/** The question under way. Everything that asks shares it, so the answer is
+ * acted on once. */
+let asking: Promise<boolean> | null = null;
+
+/** Ask for the session, and carry on when the server answered. Whether it did. */
+function ask(): Promise<boolean> {
+  asking ??= carryOnIfAnswered().finally(() => {
+    asking = null;
+  });
+  return asking;
+}
+
+async function carryOnIfAnswered(): Promise<boolean> {
+  const answer = await askSession(() => authClient.getSession(), ANSWER_WITHIN_MS);
+  if (answer === "unreachable") return false;
+  if (!left) await carryOn(answer);
+  return true;
+}
+
+/** Asked for by the person, or by an event that says the server may be back.
+ * The timer asks without this, or the button would keep flickering. */
 async function tryAgain() {
   if (checking.value) return;
   checking.value = true;
   try {
-    if (!(await carryOnIfAnswered())) stillUnreachable.value = true;
+    if (!(await ask())) stillUnreachable.value = true;
   } finally {
     checking.value = false;
   }
-}
-
-/** Ask without showing it: the button would flicker to "Checking…" all day. */
-async function askQuietly() {
-  if (!checking.value) await carryOnIfAnswered();
-}
-
-/** Ask for the session, and carry on when the server answered. */
-async function carryOnIfAnswered(): Promise<boolean> {
-  const answer = await askSession(() => authClient.getSession());
-  if (answer === "unreachable") return false;
-  // An earlier question may have been answered, and left the screen, first.
-  if (!left) await carryOn(answer);
-  return true;
 }
 
 /** The server answered: on to where the person was going, or to sign-in. */
@@ -76,7 +86,7 @@ async function carryOn(answer: "signed-in" | "signed-out") {
   // load while the server was away, and nothing else asks it again: without
   // this the workspace comes back with no name in the account menu.
   await authClient.$store.atoms.session?.get().refetch();
-  await navigateTo(destination.value, { replace: true });
+  if (!left) await navigateTo(destination.value, { replace: true });
 }
 
 const onBack = () => void tryAgain();
@@ -84,7 +94,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   window.addEventListener("online", onBack);
   window.addEventListener("focus", onBack);
-  timer = setInterval(() => void askQuietly(), ASK_EVERY_MS);
+  timer = setInterval(() => void ask(), ASK_EVERY_MS);
 });
 onBeforeUnmount(() => {
   left = true;

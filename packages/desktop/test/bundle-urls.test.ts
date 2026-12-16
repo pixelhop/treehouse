@@ -6,6 +6,7 @@ import {
   bundleUrlForWebRoute,
   bundleWorkspaceUrl,
   isBundleApiPage,
+  isBundlePage,
   isWorkspaceRoute,
 } from "../src/bundle-urls";
 import { normalizeOrigin, sameServer } from "../src/origins";
@@ -105,6 +106,15 @@ describe("bundle URLs", () => {
     expect(bundleWorkspaceUrl("ws_1")).toBe(`${BUNDLE_ORIGIN}/w/ws_1`);
     expect(bundleWorkspaceUrl("a/b")).toBe(`${BUNDLE_ORIGIN}/w/a%2Fb`);
     expect(bundleWorkspaceUrl()).toBe(`${BUNDLE_ORIGIN}/workspace`);
+  });
+});
+
+describe("isBundlePage", () => {
+  it("is that page of the bundle, and nothing on the web", () => {
+    expect(isBundlePage("treehouse-app://app/setup?x=1", "/setup")).toBe(true);
+    expect(isBundlePage("treehouse-app://app/w/abc", "/setup")).toBe(false);
+    expect(isBundlePage("https://app.trytree.house/setup", "/setup")).toBe(false);
+    expect(isBundlePage("", "/setup")).toBe(false);
   });
 });
 

@@ -170,7 +170,7 @@ Exactly **one healthy daemon** must survive every combination.
   syncing); the **re-authenticate** action shows **Ready to sync** for that folder, or the
   app's sign-in first when no one is signed in.
 - ☐ Kill the daemon → every folder reads **Sync isn't running** (never **Up to date**),
-  a paused one still reads **Paused**, the icon shows the warning glyph, and the menu
+  a paused one still reads **Paused** and one whose key was lost **Sign in needed**, the icon shows the warning glyph, and the menu
   offers **Start Sync**. No crash. Pausing or resuming a folder from the menu while the
   daemon is down shows the new state straight away.
 - ☐ **Quit (sync continues)** closes the UI and the app exits on the **first** click,

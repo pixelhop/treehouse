@@ -88,6 +88,10 @@ describe("askSession", () => {
       }),
     ).toBe("unreachable");
   });
+
+  it("is unreachable when no answer comes in time", async () => {
+    expect(await askSession(() => new Promise(() => {}), 5)).toBe("unreachable");
+  });
 });
 
 describe("inAppPath", () => {

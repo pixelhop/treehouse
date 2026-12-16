@@ -2,10 +2,13 @@ import { join } from "node:path";
 import { BrowserWindow, dialog, session, shell, type WebContents } from "electron";
 import { setBundleTarget, setFailedNavigationHandler } from "./bundle-server";
 import {
+  bundleOrigin,
   bundleUrl,
   bundleUrlForWebRoute,
   bundleWorkspaceUrl,
   isBundleApiPage,
+  isBundlePage,
+  isWorkspaceRoute,
 } from "./bundle-urls";
 import { failedDownloadDetail } from "./downloads";
 import { showMessageInFront } from "./front";
@@ -229,16 +232,29 @@ export function loadInWorkspaceWindow(url: string, origins: TrustedOrigins): Bro
  * they can't be saved any more, and "Cancel" keeps them on screen to copy. The
  * page's `beforeunload` would otherwise cancel the navigation without a word.
  * The history goes too, so the page signed out of isn't one Back away.
+ *
+ * A window on the set-up screen is left to the flow that shows it. What counts
+ * is the page on screen, not whether a flow is running: one that has only just
+ * started still has the last file behind it.
  */
 export async function showSignInAfterSignOut(): Promise<void> {
   const win = getWorkspaceWindow();
-  if (!win) return;
+  if (!win || isBundlePage(win.webContents.getURL(), "/setup")) return;
   const signIn = bundleUrl("/sign-in");
   if (!(await leaveFor(win, signIn, false))) {
     if (!(await discardUnsavedChanges(win)) || win.isDestroyed()) return;
     await leaveFor(win, signIn, true);
   }
-  if (!win.isDestroyed()) win.webContents.navigationHistory.clear();
+  if (win.isDestroyed()) return;
+  // The load failed and the old page is still there. No window is better than
+  // one showing the files of an account that has signed out.
+  if (bundleOrigin(win.webContents.getURL()) === null || isWorkspacePage(win)) win.destroy();
+  else win.webContents.navigationHistory.clear();
+}
+
+/** Whether the window shows the workspace itself. */
+function isWorkspacePage(win: BrowserWindow): boolean {
+  return isWorkspaceRoute(new URL(win.webContents.getURL()).pathname);
 }
 
 /** Load `url`, overriding the page's `beforeunload` when `force`. False when
@@ -254,7 +270,8 @@ async function leaveFor(win: BrowserWindow, url: string, force: boolean): Promis
   try {
     await win.loadURL(url);
   } catch {
-    // A load the page cancelled rejects. Anything else: the window still tries.
+    // A load the page cancelled rejects. For any other failure the caller looks
+    // at what the window ended up showing.
   } finally {
     if (!win.isDestroyed()) wc.off("will-prevent-unload", onHold);
   }

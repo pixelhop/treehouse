@@ -5,7 +5,7 @@ import type {
   OnboardingView,
 } from "shared/desktopOnboarding";
 import { isOnboardingSender, ONBOARDING_CHANNELS } from "../bridge";
-import { bundleOrigin, bundleUrl } from "../bundle-urls";
+import { bundleOrigin, bundleUrl, isBundlePage } from "../bundle-urls";
 import type { TrustedOrigins } from "../origins";
 import { getWorkspaceWindow, openWorkspaceWindow } from "../windows";
 import { CancelledByUserError, type OnboardingState } from "./machine";
@@ -131,13 +131,9 @@ function bringForward(win: BrowserWindow): void {
 export function showSetup(origins: TrustedOrigins): BrowserWindow {
   const win = openWorkspaceWindow(SETUP_URL, origins);
   const current = win.webContents.getURL();
-  if (current && !isSetupPage(current)) void win.loadURL(SETUP_URL);
+  if (current && !isBundlePage(current, "/setup")) void win.loadURL(SETUP_URL);
   bringForward(win);
   return win;
-}
-
-function isSetupPage(url: string): boolean {
-  return bundleOrigin(url) !== null && new URL(url).pathname === "/setup";
 }
 
 /**

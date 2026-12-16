@@ -103,10 +103,14 @@ let pendingDeepLink: string | null = null;
 async function resolveOrigins(appOrigin: string): Promise<TrustedOrigins | null> {
   const descriptor = await fetchDescriptor(appOrigin, { allowInsecure });
   if (descriptor) return { app: appOrigin, api: descriptor.apiUrl };
-  const folders = loadLinks().map((l) => ({
-    appOrigin: l.appOrigin,
-    apiBase: readFolderConfig(l.root)?.apiBase,
-  }));
+  // Only a config that is still this link's own: a folder swapped for another
+  // workspace's says nothing about the server this one came through.
+  const folders = loadLinks().flatMap((l) => {
+    const cfg = readFolderConfig(l.root);
+    return cfg?.workspaceId === l.workspaceId
+      ? [{ appOrigin: l.appOrigin, apiBase: cfg.apiBase }]
+      : [];
+  });
   const recorded = recordedServer(appOrigin, folders, { allowInsecure });
   if (recorded) console.log(`[main] ${appOrigin} didn't answer; opening on its recorded API`);
   else console.warn(`[main] ${appOrigin} didn't answer, and no folder records its API`);
@@ -247,11 +251,7 @@ function startTray(): void {
         });
       });
     },
-    // A set-up flow owns the window and shows its own steps, as for every other
-    // navigation (`setBundleHandoffGate`): leave it to the flow.
-    signedOut: () => {
-      if (!isOnboarding()) void showSignInAfterSignOut();
-    },
+    signedOut: () => void showSignInAfterSignOut(),
   });
 }
 

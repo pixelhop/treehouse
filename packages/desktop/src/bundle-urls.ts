@@ -54,6 +54,11 @@ export function isBundleApiPage(url: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/");
 }
 
+/** Whether `url` is the bundled UI's page at exactly `path`. */
+export function isBundlePage(url: string, path: string): boolean {
+  return bundleOrigin(url) !== null && new URL(url).pathname.replace(/\/$/, "") === path;
+}
+
 /** A URL on the bundled UI for an app path such as `/w/<id>`. */
 export function bundleUrl(path: string): string {
   return `${BUNDLE_ORIGIN}${path.startsWith("/") ? path : `/${path}`}`;
