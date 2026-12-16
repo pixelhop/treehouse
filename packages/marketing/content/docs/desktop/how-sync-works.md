@@ -23,6 +23,8 @@ While it runs, it:
 - checks the workspace for other people's changes about every 2 seconds;
 - does a full comparison of the folder and the workspace every 5 minutes, to catch anything missed, for example while your computer was asleep.
 
+When something goes wrong, such as no network or a file that won't download, it keeps trying, waiting a little longer each time, up to 30 seconds. Changes you make in the folder still upload as you save them.
+
 ## When two edits collide
 
 If a file changes in two places before sync can pass one change to the other, neither is thrown away. One version keeps the file's name and the other is saved beside it as a [conflicted copy](/docs/files/conflicted-copies), both in the workspace and in your folder. Compare them, keep what you want, and delete the copy.

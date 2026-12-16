@@ -93,7 +93,7 @@ The `.treehouse` folder is never synced.
 | App directory | `~/Library/Application Support/Treehouse` | `$XDG_CONFIG_HOME/treehouse` (default `~/.config/treehouse`)     |
 | Logs          | `~/Library/Logs/Treehouse`                | `$XDG_STATE_HOME/treehouse` (default `~/.local/state/treehouse`) |
 
-The app directory holds `links.json` (the list of synced folders), the daemon's process id and control socket, and the daemon binary the autostart service runs. `TREEHOUSE_HOME` replaces both locations, with logs in `$TREEHOUSE_HOME/logs`.
+The app directory holds `links.json` (the list of synced folders), the daemon's process id and control socket, and the daemon binary the autostart service runs. `TREEHOUSE_HOME` replaces both locations, with logs in `$TREEHOUSE_HOME/logs`. The daemon's log, `daemon.log`, is kept to about 10 MB: past that, its newest 10 MB move to `daemon.log.1` and it starts again.
 
 Autostart uses a launchd agent on macOS and a `systemd --user` unit on Linux (or an XDG autostart entry where `systemd --user` isn't available).
 
@@ -136,7 +136,7 @@ The CLI follows the same [versions and conflicts](/docs/agents/handbook/versions
 - **Both sides changed.** Your local edit is uploaded against the version it was based on. If the workspace moved on, your bytes are kept as a conflicted copy, which then syncs back to the folder. `treehouse sync` lists these as `conflict(s) — both versions kept`.
 - **Mass delete guard.** During a full sync, if the workspace comes back empty, or 25 or more local files would be deleted in one pass, the CLI keeps the local files and uploads them again instead. This protects you from a reset or a folder pointed at the wrong workspace.
 - **Missing folder.** If the synced folder (its `.treehouse/config.json`) disappears, for example mid-move in Finder, the CLI stops propagating deletes rather than deleting the team's files.
-- **Key revoked.** If the key stops working (`401` or `403`), the folder shows **sign in** in `treehouse status` and the daemon retries every 30 seconds. Run `treehouse login --force` in the folder to reconnect.
+- **Key revoked.** If the key stops working (`401` or `403`), the folder shows **sign in** in `treehouse status` and the daemon retries less and less often, at most every 5 minutes. Run `treehouse login --force` in the folder to reconnect; sync restarts at once.
 - **Access removed.** When someone makes a file or folder private and you lose access, the CLI deletes your local copy of it.
 - **One file failing** doesn't stop the rest. A one-shot `treehouse sync` reports the failures and exits with status 1.
 

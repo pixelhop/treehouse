@@ -51,6 +51,9 @@ The daemon's root-liveness guard is unit-tested, but the real Finder path isn't.
 - ☐ No `.treehouse/` directory or `state.json` is recreated at the vacated path.
 - ☐ Move the folder **back** to the original path → sync resumes without re-uploading
   unchanged files. An **empty** directory left at the path does **not** trigger re-attach.
+- ☐ After moving or renaming it back, **create a new file** in the folder → it appears in
+  the workspace within seconds (not after the 5-minute reconcile), while the menu bar says
+  up to date. Repeat once more: rename away and straight back within a second, then add a file.
 
 ## 3. TCC protected-folder path (U7) **[HW]**
 
