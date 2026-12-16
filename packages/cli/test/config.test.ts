@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -62,6 +62,58 @@ describe("loadConfig", () => {
     const { keyId: _drop, ...legacy } = FILE;
     expect(loadConfig(folder(legacy))).toEqual(legacy);
     expect("keyId" in loadConfig(folder(legacy))).toBe(false);
+  });
+
+  // The daemon shows this error as the folder's state, so it must say what is
+  // actually wrong. Every read failure used to read as "Missing config. Set
+  // TREEHOUSE_API_BASE…", which sent a person whose Mac had refused the app the
+  // folder off to set environment variables.
+  it("says a missing config is missing", () => {
+    const root = mkdtempSync(join(tmpdir(), "th-config-"));
+    roots.push(root);
+    expect(() => loadConfig(root)).toThrow(/^Missing config\. Set TREEHOUSE_API_BASE/);
+  });
+
+  it("says when the folder can't be read, not that the config is missing", () => {
+    const root = folder(FILE);
+    const dir = join(root, ".treehouse");
+    chmodSync(dir, 0o000); // what a refused macOS privacy grant looks like: EPERM/EACCES
+    try {
+      const expected =
+        process.platform === "darwin"
+          ? "Treehouse isn't allowed to read this folder. Allow it in System Settings > Privacy & Security > Files & Folders."
+          : "Treehouse isn't allowed to read this folder. Check the folder's permissions.";
+      expect(() => loadConfig(root)).toThrow(expected);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  });
+
+  it("says when the config is damaged", () => {
+    for (const body of ["{ not json", "null", "[]"]) {
+      const root = folder(FILE);
+      writeFileSync(join(root, ".treehouse", "config.json"), body);
+      expect(() => loadConfig(root)).toThrow(/config\.json can't be read/);
+    }
+  });
+
+  it("still works from env vars alone when the file can't be read", () => {
+    process.env.TREEHOUSE_API_BASE = "https://env.example.com";
+    process.env.TREEHOUSE_API_KEY = "env-secret";
+    process.env.TREEHOUSE_WORKSPACE_ID = "env-ws";
+    const env = { apiBase: "https://env.example.com", apiKey: "env-secret", workspaceId: "env-ws" };
+
+    const damaged = folder(FILE);
+    writeFileSync(join(damaged, ".treehouse", "config.json"), "{ not json");
+    expect(loadConfig(damaged)).toEqual(env);
+
+    const refused = folder(FILE);
+    chmodSync(join(refused, ".treehouse"), 0o000);
+    try {
+      expect(loadConfig(refused)).toEqual(env);
+    } finally {
+      chmodSync(join(refused, ".treehouse"), 0o755);
+    }
   });
 });
 describe("configFingerprint", () => {
