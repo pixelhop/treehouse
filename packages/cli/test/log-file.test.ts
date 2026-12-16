@@ -1,5 +1,6 @@
 import {
   closeSync,
+  mkdirSync,
   existsSync,
   mkdtempSync,
   openSync,
@@ -68,5 +69,15 @@ describe("rotatingLog", () => {
     rotatingLog(file, 1000)(line(0));
     expect(readFileSync(file, "utf8")).toBe(line(0));
     expect(existsSync(`${file}.1`)).toBe(false);
+  });
+
+  it("keeps logging, and bounded, when the old log can't be kept", () => {
+    const d = dir();
+    const file = join(d, "daemon.log");
+    mkdirSync(`${file}.1`); // writing .1 now fails
+    const append = rotatingLog(file, 100);
+    for (let i = 0; i < 6; i++) append(line(i));
+    expect(statSync(file).size).toBeLessThanOrEqual(150);
+    expect(readFileSync(file, "utf8").endsWith(line(5))).toBe(true);
   });
 });

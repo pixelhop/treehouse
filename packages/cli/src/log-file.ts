@@ -30,11 +30,21 @@ export function rotatingLog(file: string, maxBytes = LOG_MAX_BYTES): (line: stri
     try {
       size ??= sizeOf(file);
       if (size > maxBytes) {
+        size = 0; // whatever happens below, try again only after another maxBytes
         rotate(file, maxBytes);
-        size = 0;
       }
+    } catch {
+      // Couldn't keep the old part (a full disk, an unwritable `.1`): drop it
+      // rather than stop logging or let the file grow without bound.
+      try {
+        truncateSync(file, 0);
+      } catch {
+        // nothing more to try; the append below still runs
+      }
+    }
+    try {
       appendFileSync(file, line);
-      size += Buffer.byteLength(line);
+      size = (size ?? 0) + Buffer.byteLength(line);
     } catch {
       // logging is best-effort
     }
