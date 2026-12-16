@@ -54,6 +54,11 @@ The daemon's root-liveness guard is unit-tested, but the real Finder path isn't.
 - ☐ After moving or renaming it back, **create a new file** in the folder → it appears in
   the workspace within seconds (not after the 5-minute reconcile), while the menu bar says
   up to date. Repeat once more: rename away and straight back within a second, then add a file.
+- ☐ Copy a few hundred files into the folder and, while they upload, rename the folder in
+  Finder → nothing is deleted from the workspace; rename it back → the rest upload.
+- ☐ Move the synced folder away and put a folder synced to **another**
+  workspace at its path → the menu says a folder from a different workspace is there,
+  and none of its files appear in the first workspace. Put the original back → sync resumes.
 
 ## 3. TCC protected-folder path (U7) **[HW]**
 
