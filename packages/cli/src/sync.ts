@@ -5,8 +5,11 @@ import { type Action, reconcile, type RemoteState } from "./reconcile";
 import {
   applyAction,
   checkRootLiveness,
+  dirIdentity,
+  folderProblem,
   localStateOf,
   type ScanEntry,
+  FolderChangedError,
   ScanIncompleteError,
   ignored,
   scanLocal,
@@ -42,6 +45,8 @@ export async function runSync(
   api: ApiClient = new ApiClient(cfg),
   oversizeWarned: Set<string> = new Set(),
   refusedCreates: Map<string, string> = new Map(),
+  /** Set by a long-running caller that is stopping: the pass ends at the next path. */
+  cancelled: () => boolean = () => false,
 ): Promise<SyncSummary> {
   const summary: SyncSummary = {
     pulled: [],
@@ -60,17 +65,32 @@ export async function runSync(
   // and report the lost state — so a moved/trashed folder never wipes the team's
   // files. The full pass is one of the two propagation paths this guards; the
   // engine's watcher drain is the other.
-  const liveness = checkRootLiveness(root);
-  if (liveness !== "alive") {
-    summary.rootLost = liveness;
+  // The same gate also refuses a folder whose config names another workspace
+  // (one moved into this one's place), which would otherwise be uploaded here.
+  const problem = folderProblem(root, cfg);
+  if (problem) {
+    summary.rootLost = problem;
     return summary;
   }
+  // And it holds for the whole pass, not just its start: a folder moved away
+  // part-way would make every file not yet reached look deleted, and writing
+  // the baseline would recreate `.treehouse/` at the vacated path.
+  const dir = dirIdentity(root);
+  const stillMine = () => checkRootLiveness(root) === "alive" && dirIdentity(root) === dir;
 
   const index = loadIndex(root, cfg.workspaceId);
   // `oversizeWarned` is the CALLER's set, not a fresh one: the watch engine shares
   // one across passes so a persistently-oversized file is reported once per
   // process rather than on every full reconcile.
-  const ctx: SyncContext = { root, api, index, summary, oversizeWarned, refusedCreates };
+  const ctx: SyncContext = {
+    root,
+    api,
+    index,
+    summary,
+    oversizeWarned,
+    refusedCreates,
+    stillMine,
+  };
 
   // A failed tree walk yields no entries, not "no files" — acting on it would
   // reconcile every baselined path to a remote delete. Refuse the pass the same
@@ -86,6 +106,10 @@ export async function runSync(
     throw e;
   }
   const remoteList = await api.list();
+  if (!stillMine()) {
+    summary.rootLost = "missing";
+    return summary;
+  }
   const remote = new Map<string, RemoteState>(
     remoteList.map((e) => [e.path, { version: e.version }]),
   );
@@ -133,9 +157,18 @@ export async function runSync(
   let applied = 0;
   let authFailure: AuthError | undefined;
   for (const d of decisions) {
+    if (cancelled()) break;
+    if (!stillMine()) {
+      summary.rootLost = "missing";
+      return summary; // the baseline stays as it was: nothing more is written
+    }
     try {
       await applyAction(ctx, d.path, d.action, d.localEntry);
     } catch (e) {
+      if (e instanceof FolderChangedError) {
+        summary.rootLost = "missing";
+        return summary;
+      }
       // A revoked/expired key is terminal, not per-path: every remaining request
       // would fail the same way. Stop the pass here and let the caller surface
       // the auth loss — but only after the baseline below is persisted.
@@ -146,9 +179,15 @@ export async function runSync(
       summary.failed.push({ path: d.path, reason: e instanceof Error ? e.message : String(e) });
       continue;
     }
-    if (++applied % INDEX_FLUSH_EVERY === 0) saveIndex(root, index, cfg.workspaceId);
+    if (++applied % INDEX_FLUSH_EVERY === 0 && stillMine()) {
+      saveIndex(root, index, cfg.workspaceId);
+    }
   }
 
+  if (!stillMine()) {
+    summary.rootLost = "missing";
+    return summary;
+  }
   saveIndex(root, index, cfg.workspaceId);
   if (authFailure) throw authFailure;
   return summary;

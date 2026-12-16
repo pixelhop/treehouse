@@ -17,6 +17,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { contentTypeFor, isKeepFile } from "shared";
 import type { ApiClient, PutConflict, PutForbidden } from "./api-client";
+import { type Config, loadConfig } from "./config";
 import type { IndexMap } from "./index-store";
 import { type Action, type IndexEntry, reconcile, type RemoteState } from "./reconcile";
 import { type ByteStream, hashedFile, sha256OfFile } from "./streams";
@@ -166,6 +167,62 @@ export function rootAlive(root: string): boolean {
   return checkRootLiveness(root) === "alive";
 }
 
+/** Why the folder at a root can't be synced right now. */
+export type FolderProblem = Exclude<Liveness, "alive"> | "foreign";
+
+/** In words, for status, the app's menu and the log. */
+export const FOLDER_PROBLEM: Record<FolderProblem, string> = {
+  missing: "folder moved or deleted?",
+  unreadable: "folder unreadable (permission denied?)",
+  foreign:
+    "A folder from a different workspace is now in this folder's place, so sync is paused. " +
+    "Put the original folder back, or connect this folder again.",
+};
+
+/**
+ * Whether the folder at `root` is one this sync may touch: its marker is there
+ * and its config still names the same workspace on the same server. A changed
+ * key alone is the same folder (signing in again rewrites it). A folder linked
+ * to another workspace moved into the path is not, and syncing it would upload
+ * its files into this one.
+ */
+export function folderProblem(
+  root: string,
+  cfg: Pick<Config, "apiBase" | "workspaceId">,
+): FolderProblem | undefined {
+  const live = checkRootLiveness(root);
+  if (live !== "alive") return live;
+  let now: Config;
+  try {
+    now = loadConfig(root);
+  } catch {
+    return "unreadable";
+  }
+  return now.workspaceId === cfg.workspaceId && now.apiBase === cfg.apiBase ? undefined : "foreign";
+}
+
+/** The directory at `root` (device and inode), so a different one at the same path shows. */
+export function dirIdentity(root: string): string | undefined {
+  try {
+    const st = statSync(root);
+    return `${st.dev}:${st.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The folder stopped being the one this pass started on (moved, deleted or
+ * replaced) while it ran. Whatever is left of the pass is abandoned: a file
+ * that looks deleted only looks so because the folder has gone.
+ */
+export class FolderChangedError extends Error {
+  constructor() {
+    super("the folder moved or changed during sync");
+    this.name = "FolderChangedError";
+  }
+}
+
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -222,7 +279,7 @@ export interface SyncSummary {
    * so a moved folder can never delete the team's files. Callers surface this as
    * a folder-error state instead of acting on the (empty) summary.
    */
-  rootLost?: Exclude<Liveness, "alive">;
+  rootLost?: FolderProblem;
 }
 
 // Client-side upload cap: a local file at or above this is skipped rather than
@@ -265,6 +322,16 @@ export interface SyncContext {
    * member is given write access. A changed file is offered immediately.
    */
   refusedCreates?: Map<string, string>;
+  /**
+   * Whether the root is still the folder this run started on. Checked before
+   * each path is decided and just before a download replaces a file; when it
+   * says no, the path is left alone and FolderChangedError is thrown.
+   */
+  stillMine?: () => boolean;
+}
+
+function assertMine(ctx: SyncContext): void {
+  if (ctx.stillMine && !ctx.stillMine()) throw new FolderChangedError();
 }
 
 function absOf(root: string, rel: string): string {
@@ -509,6 +576,9 @@ async function pullInto(
   got: { body: ByteStream; version: number },
   stillOk?: () => boolean,
 ): Promise<boolean> {
+  // The download may have taken a while: don't create folders (the root
+  // itself, if it has gone) at a path that no longer holds this one.
+  assertMine(ctx);
   const written = await writeAtomicStream(ctx.root, path, got.body, stillOk);
   if (!written) return false;
   ctx.index[path] = baselineFromDisk(ctx.root, path, got.version, written);
@@ -774,6 +844,44 @@ async function pushDeletion(ctx: SyncContext, path: string, baseVersion: number)
 }
 
 /**
+ * Download over the local file the decision was made on. If that file changed
+ * while the download ran (an edit, a new file, a removal), it isn't replaced:
+ * the path is decided again against the downloaded version, which turns an
+ * edit into the usual conflict, both versions kept.
+ */
+async function pullOver(
+  ctx: SyncContext,
+  path: string,
+  got: { body: ByteStream; version: number },
+  local: ScanEntry | undefined,
+): Promise<void> {
+  const abs = absOf(ctx.root, path);
+  const unchanged = () => {
+    if (ctx.stillMine && !ctx.stillMine()) return false;
+    try {
+      const st = statSync(abs);
+      return local !== undefined && st.mtimeMs === local.mtime && st.size === local.size;
+    } catch {
+      return local === undefined;
+    }
+  };
+  if (await pullInto(ctx, path, got, unchanged)) {
+    note(ctx.summary.pulled, path);
+    return;
+  }
+  assertMine(ctx);
+  const now = scanLocalPath(ctx.root, path, ctx.index);
+  const action = now?.unreadable
+    ? undefined
+    : reconcile(localState(now), { version: got.version }, ctx.index[path]);
+  if (!action || action.type === "pull") {
+    ctx.summary.failed.push({ path, reason: "changed while downloading — will retry" });
+    return;
+  }
+  await applyAction(ctx, path, action, now);
+}
+
+/**
  * Apply a reconcile Action for one path. `local` is the (optional) already-
  * scanned on-disk entry; when absent, bytes for a push are read from disk.
  */
@@ -813,8 +921,7 @@ export async function applyAction(
     case "pull": {
       const got = await api.get(path);
       if (got) {
-        await pullInto(ctx, path, got);
-        note(summary.pulled, path);
+        await pullOver(ctx, path, got, local);
       } else {
         // Remote was deleted between decision and get — re-decide with remote
         // absent (so a locally-edited file resurrects instead of being deleted).
@@ -853,7 +960,11 @@ export async function reconcilePath(
   localEntry?: ScanEntry,
 ): Promise<void> {
   if (ignored(path)) return;
+  // Checked on both sides of the scan: a file that looks deleted must not be
+  // pushed as a delete unless the folder is still this one after looking.
+  assertMine(ctx);
   const local = localEntry ?? scanLocalPath(ctx.root, path, ctx.index);
+  assertMine(ctx);
   // Unreadable = unknown, and there is no safe action on an unknown local state
   // (see scanOne). Leave the path exactly as it is; the next event or full pass
   // picks it up once it can be read.

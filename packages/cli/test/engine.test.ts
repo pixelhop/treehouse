@@ -24,10 +24,12 @@ import {
   createEngine,
   type EngineState,
   type Hint,
+  createBackoff,
   retryDelay,
   shouldSkipChange,
 } from "../src/engine";
 import { loadIndex } from "../src/index-store";
+import { runSync } from "../src/sync";
 
 // A fake chokidar watcher that reports "ready" immediately and fires no file
 // events — so engine.start() can be driven deterministically without real I/O.
@@ -1025,8 +1027,11 @@ describe("stop() during a slow start()", () => {
     });
 
     const starting = engine.start();
-    await engine.stop(); // the supervisor tearing this folder down mid-bootstrap
+    // The supervisor tearing this folder down mid-bootstrap. stop() waits for
+    // the bootstrap's in-flight request, so release it while stop() waits.
+    const stopping = engine.stop();
     releaseBootstrap();
+    await stopping;
     await starting;
 
     // No watcher was ever wired up, so no filesystem event can reach this
@@ -1283,6 +1288,18 @@ describe("retrying failures", () => {
     expect(retryDelay(100, 2000, "auth")).toBe(300_000);
   });
 
+  // #11: one streak for every cause, so eight network failures then a 401
+  // waited five minutes straight away.
+  it("starts over when the cause of the failures changes", () => {
+    const b = createBackoff(2000);
+    for (let i = 0; i < 8; i++) b.after("network");
+    expect(b.after("auth")).toBe(2000);
+    expect(b.after("auth")).toBe(4000);
+    expect(b.after("network")).toBe(2000);
+    b.reset();
+    expect(b.after("network")).toBe(2000);
+  });
+
   it("backs off a failing feed, logs it once, and recovers when woken", async () => {
     const server = new FakeServer();
     const root = tmp();
@@ -1345,5 +1362,340 @@ describe("retrying failures", () => {
       "⚠ bad.md — get bad.md failed: 500 (will retry)",
       "bad.md — synced again",
     ]);
+  });
+});
+// Review findings on PR #29: each reproduced on the code before its fix.
+describe("is this still my folder", () => {
+  class Scripted extends EventEmitter {
+    closed = false;
+    close() {
+      this.closed = true;
+      return Promise.resolve();
+    }
+  }
+  const scripted = () => {
+    const watchers: Scripted[] = [];
+    const factory = (): FSWatcher => {
+      const w = new Scripted();
+      watchers.push(w);
+      setImmediate(() => w.emit("ready"));
+      return w as unknown as FSWatcher;
+    };
+    return { watchers, factory };
+  };
+  const gate = () => {
+    let open: () => void = () => {};
+    const opened = new Promise<void>((r) => {
+      open = r;
+    });
+    return { opened, open };
+  };
+
+  // #1: the drain checked the folder once, before its first batch. Renamed
+  // while that batch uploaded, the next batch saw its files as deleted.
+  it("stops a drain when the folder moves mid-way, deleting nothing", async () => {
+    const server = new FakeServer();
+    const { base, root } = (() => {
+      const b = mkdtempSync(join(tmpdir(), "th-drain-"));
+      const r = join(b, "Synced");
+      mkdirSync(join(r, ".treehouse"), { recursive: true });
+      writeFileSync(join(r, ".treehouse", "config.json"), JSON.stringify(cfg));
+      return { base: b, root: r };
+    })();
+    const names = Array.from({ length: 12 }, (_, i) => `f${i}.md`);
+    for (const n of names) server.seed(n, "v1");
+    const { watchers, factory } = scripted();
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: factory as never,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+    });
+    await engine.start();
+    const g = gate();
+    const put = server.put.bind(server);
+    let inFlight = 0;
+    server.put = (async (...args: Parameters<FakeServer["put"]>) => {
+      inFlight += 1;
+      await g.opened;
+      return put(...args);
+    }) as never;
+    for (const n of names) writeFileSync(join(root, n), "edited");
+    for (const n of names) watchers[0]?.emit("change", join(root, n));
+    await until(() => inFlight === 8, 2_000);
+    renameSync(root, join(base, "Moved"));
+    g.open();
+    await engine.stop();
+
+    expect(names.filter((n) => !server.files.has(n))).toEqual([]);
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it("stops a full pass when the folder moves mid-way, writing nothing at the old path", async () => {
+    const server = new FakeServer();
+    for (const n of ["a.md", "b.md", "c.md"]) server.seed(n, n);
+    const b = mkdtempSync(join(tmpdir(), "th-pass-"));
+    const root = join(b, "Synced");
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    writeFileSync(join(root, ".treehouse", "config.json"), JSON.stringify(cfg));
+    const g = gate();
+    const get = server.get.bind(server);
+    let gets = 0;
+    server.get = async (p: string) => {
+      gets += 1;
+      await g.opened;
+      return get(p);
+    };
+    const pass = runSync(root, cfg, server.asApi());
+    await until(() => gets === 1, 2_000);
+    renameSync(root, join(b, "Moved"));
+    g.open();
+    await pass.catch(() => {});
+
+    expect(existsSync(root)).toBe(false);
+    expect(server.files.size).toBe(3);
+  });
+
+  // #2: a folder linked to ANOTHER workspace put in this one's place.
+  it("touches nothing when a folder from another workspace is put in its place", async () => {
+    const server = new FakeServer();
+    server.seed("a.md", "A");
+    const b = mkdtempSync(join(tmpdir(), "th-foreign-"));
+    const root = join(b, "Synced");
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    writeFileSync(join(root, ".treehouse", "config.json"), JSON.stringify(cfg));
+    const states: EngineState[] = [];
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+      onState: (s) => states.push(s),
+    });
+    await engine.start();
+    renameSync(root, join(b, "Mine"));
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    writeFileSync(
+      join(root, ".treehouse", "config.json"),
+      JSON.stringify({ ...cfg, workspaceId: "other", apiKey: "k2" }),
+    );
+    writeFileSync(join(root, "theirs.md"), "T");
+    await engine.pollOnce();
+    await engine.pollOnce();
+
+    expect(server.files.has("theirs.md")).toBe(false);
+    expect(existsSync(join(root, "a.md"))).toBe(false);
+    const last = states.at(-1);
+    expect(last?.state).toBe("error");
+    expect(last && last.state === "error" && last.reason).toMatch(/different workspace/);
+
+    // The right folder back: sync resumes.
+    renameSync(root, join(b, "Theirs"));
+    renameSync(join(b, "Mine"), root);
+    writeFileSync(join(root, "mine.md"), "M");
+    await engine.pollOnce();
+    await engine.stop();
+    expect(server.files.has("mine.md")).toBe(true);
+    expect(server.files.has("theirs.md")).toBe(false);
+  });
+
+  // A changed key alone is the same folder (re-authentication).
+  it("keeps syncing when only the key in the folder's config changes", async () => {
+    const server = new FakeServer();
+    const root = tmp();
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+    });
+    await engine.start();
+    writeFileSync(
+      join(root, ".treehouse", "config.json"),
+      JSON.stringify({ ...cfg, apiKey: "new" }),
+    );
+    server.seed("b.md", "B");
+    await engine.pollOnce();
+    await engine.stop();
+    expect(readFileSync(join(root, "b.md"), "utf8")).toBe("B");
+  });
+
+  // #3: local events from the new watcher were applied against the OLD index
+  // before the catch-up for the replacement folder had succeeded.
+  it("applies no local event to a replacement folder before its catch-up succeeds", async () => {
+    const server = new FakeServer();
+    server.seed("a.md", "A");
+    const b = mkdtempSync(join(tmpdir(), "th-replace-"));
+    const root = join(b, "Synced");
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    writeFileSync(join(root, ".treehouse", "config.json"), JSON.stringify(cfg));
+    const { watchers, factory } = scripted();
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: factory as never,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+    });
+    await engine.start();
+    renameSync(root, join(b, "Old"));
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    writeFileSync(join(root, ".treehouse", "config.json"), JSON.stringify(cfg));
+    watchers[0]?.emit("unlinkDir", root);
+    server.failChangesWith = new Error("network down");
+    await expect(engine.pollOnce()).rejects.toThrow(/network/);
+    server.failChangesWith = undefined;
+    const w = watchers.at(-1);
+    writeFileSync(join(root, "a.md"), "mine");
+    w?.emit("add", join(root, "a.md"));
+    rmSync(join(root, "a.md"));
+    w?.emit("unlink", join(root, "a.md"));
+    await new Promise((r) => setTimeout(r, 50));
+    await engine.stop();
+    expect(server.files.has("a.md")).toBe(true);
+  });
+
+  // #4: a download replaced an edit made while it was in flight.
+  it("keeps an edit made while a newer version downloads", async () => {
+    const server = new FakeServer();
+    server.seed("a.md", "v1");
+    const root = tmp();
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+    });
+    await engine.start();
+    server.files.set("a.md", { bytes: text("v2"), version: 2 });
+    server.feed.push({ path: "a.md", op: "write", version: 2, seq: ++server.seq });
+    const g = gate();
+    const get = server.get.bind(server);
+    let gets = 0;
+    server.get = async (p: string) => {
+      gets += 1;
+      if (gets === 1) await g.opened;
+      return get(p);
+    };
+    const polling = engine.pollOnce();
+    await until(() => gets === 1, 2_000);
+    writeFileSync(join(root, "a.md"), "EDIT made during the download, longer");
+    g.open();
+    await polling;
+    await engine.stop();
+    const kept = readdirSync(root).filter(
+      (f) => f.endsWith(".md") && readFileSync(join(root, f), "utf8").startsWith("EDIT"),
+    );
+    expect(kept.length).toBeGreaterThan(0);
+  });
+
+  // #5: stop() returned while the first sync was still downloading and saving.
+  it("stop() during the first sync waits for it, and it ends soon", async () => {
+    const server = new FakeServer();
+    for (const n of ["a.md", "b.md", "c.md", "d.md"]) server.seed(n, n);
+    const root = tmp();
+    const g = gate();
+    const get = server.get.bind(server);
+    let gets = 0;
+    server.get = async (p: string) => {
+      gets += 1;
+      await g.opened;
+      return get(p);
+    };
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+    });
+    const starting = engine.start();
+    await until(() => gets === 1, 2_000);
+    let stopped = false;
+    const stopping = engine.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const beforeRelease = stopped;
+    g.open();
+    await stopping;
+    await starting;
+    const after = readdirSync(root).sort();
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(beforeRelease).toBe(false); // still waiting on the in-flight download
+    expect(readdirSync(root).sort()).toEqual(after); // nothing written after stop()
+    expect(gets).toBeLessThanOrEqual(2); // and the rest of the sync was abandoned
+  });
+
+  // #6: a second removal while the replacement watcher started was forgotten.
+  it("a removal reported while the new watcher starts still leads to another", async () => {
+    const server = new FakeServer();
+    const root = tmp();
+    const watchers: Scripted[] = [];
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+      watchFactory: () => {
+        const w = new Scripted();
+        watchers.push(w);
+        setImmediate(() => {
+          // The second watcher reports its root removed before it is ready.
+          if (watchers.length === 2) w.emit("unlinkDir", root);
+          w.emit("ready");
+        });
+        return w as unknown as FSWatcher;
+      },
+    });
+    await engine.start();
+    watchers[0]?.emit("unlinkDir", root);
+    await engine.pollOnce(); // replaces the watcher; the replacement goes stale
+    await engine.pollOnce(); // so this replaces it again
+    await engine.stop();
+    expect(watchers).toHaveLength(3);
+  });
+
+  // #7: an empty page that only moves the cursor skipped the folder check.
+  it("doesn't save the cursor into a vacated folder after an empty page", async () => {
+    const server = new FakeServer();
+    const root = tmp();
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+    });
+    await engine.bootstrap();
+    server.seed("hidden.md", "H");
+    server.hide("hidden.md"); // the page comes back empty, nextSeq moved on
+    const changes = server.changes.bind(server);
+    server.changes = (since, limit) => {
+      rmSync(root, { recursive: true, force: true });
+      return changes(since, limit);
+    };
+    await engine.pollOnce();
+    await engine.stop();
+    expect(existsSync(root)).toBe(false);
+  });
+
+  // #12: on a first sync, a file saved after the first scan but before the
+  // watcher was ready waited for the 5-minute pass.
+  it("uploads a file saved between the first sync and the watcher starting", async () => {
+    const server = new FakeServer();
+    const root = tmp();
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+      watchFactory: () => {
+        const w = new Scripted();
+        writeFileSync(join(root, "late.md"), "L");
+        setImmediate(() => w.emit("ready"));
+        return w as unknown as FSWatcher;
+      },
+    });
+    await engine.start();
+    const uploaded = await until(() => server.files.has("late.md"), 2_000);
+    await engine.stop();
+    expect(uploaded).toBe(true);
   });
 });

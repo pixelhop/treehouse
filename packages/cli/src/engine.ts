@@ -1,4 +1,3 @@
-import { statSync } from "node:fs";
 import { ApiClient, AuthError, type RemoteChange } from "./api-client";
 import type { Config } from "./config";
 import { loadCursor, saveCursor } from "./cursor-store";
@@ -7,7 +6,11 @@ import type { RemoteState } from "./reconcile";
 import {
   applyAction,
   checkRootLiveness,
-  type Liveness,
+  dirIdentity,
+  FOLDER_PROBLEM,
+  FolderChangedError,
+  type FolderProblem,
+  folderProblem,
   maxFileBytes,
   reconcilePath,
   type SyncContext,
@@ -50,6 +53,26 @@ export type RetryCause = keyof typeof RETRY_CAP_MS;
 /** Wait before the next poll after `streak` failed polls in a row (1 = the first). */
 export function retryDelay(streak: number, pollMs: number, cause: RetryCause): number {
   return Math.min(RETRY_CAP_MS[cause], pollMs * 2 ** Math.max(0, streak - 1));
+}
+
+/** Consecutive failures counted per cause: a new cause starts from the poll interval. */
+export function createBackoff(pollMs: number): {
+  after(cause: RetryCause): number;
+  reset(): void;
+} {
+  let streak = 0;
+  let last: RetryCause | undefined;
+  return {
+    after(cause) {
+      if (cause !== last) streak = 0;
+      last = cause;
+      return retryDelay(++streak, pollMs, cause);
+    },
+    reset() {
+      streak = 0;
+      last = undefined;
+    },
+  };
 }
 
 // What a queued path needs reconciling against:
@@ -217,33 +240,26 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   let endSleep: (() => void) | undefined; // ends the poll loop's current wait early
   let woken = false; // wake() arrived while no wait was under way
 
-  // Root-liveness state (R12). While the root's marker file is absent/unreadable
-  // the engine suppresses ALL mutation — no delete propagation (the whole point:
-  // a moved folder must never wipe the team's files) and no pulls/writes (which
-  // would recreate directories under a dead root). `recovered` fires one full
-  // reconcile when the marker reappears so we catch up on remote changes made
-  // while lost, without re-uploading unchanged files (the on-disk index matches).
-  let liveness: Liveness = "alive";
-  let recovered = false;
-  // The watcher stays bound to the directory it started on: once the root is
-  // moved away it reports nothing, even after a folder returns to the same path.
-  // Set when the root is seen to go away (by the watcher itself, or by the
-  // liveness check), so the next turn with the root alive starts a fresh one.
-  // Without it, local changes after a rename-and-back waited for the 5-minute
-  // reconcile while the folder read as up to date.
-  let rewatch = false;
-  // Which directory the watcher was started on (device + inode), so a different
-  // directory moved in at the same path is noticed even when no poll ever sees
-  // the root missing.
+  // Is this still my folder? (R12) The watcher, the in-memory index and the
+  // cursor all describe one directory: the one at the path when they were last
+  // brought up to date. The path can stop holding it at any moment — a Finder
+  // rename, a move to the Bin, a different folder put in its place — and then
+  // a file that looks deleted only looks so because the folder has gone, and
+  // the watcher reports nothing for whatever comes back. So:
+  //   `syncedDir`  the directory (device + inode) the index and cursor are in
+  //                step with; nothing local is applied unless the path still
+  //                holds it, and every batch checks again.
+  //   `watchedDir` the directory the current watcher reports on; cleared when
+  //                it reports its root gone.
+  //   `problem`    why the folder can't be synced at all (missing, unreadable,
+  //                or another workspace's folder in its place), as reported.
+  // When the path holds a usable folder that isn't `syncedDir`, or the watcher
+  // is stale, the next poll or reconcile catches up first: a fresh watcher,
+  // then a full pass, which reads the index that lives in that folder.
+  let syncedDir: string | undefined;
   let watchedDir: string | undefined;
-  function dirIdentity(): string | undefined {
-    try {
-      const st = statSync(root);
-      return `${st.dev}:${st.ino}`;
-    } catch {
-      return undefined;
-    }
-  }
+  let watchGen = 0; // the current watcher, so an old one's late calls are ignored
+  let problem: FolderProblem | undefined;
 
   // Reported folder state, deduped: onState fires only on an actual transition,
   // so an idle caught-up engine doesn't re-emit `synced` every poll.
@@ -254,30 +270,38 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     onState(s);
   }
 
-  function ensureAlive(): boolean {
-    const next = checkRootLiveness(root);
-    if (next !== liveness) {
-      liveness = next;
-      if (next === "alive") {
-        recovered = true;
-        rewatch = true;
+  /** Whether the folder can be synced at all, reporting any change in that. */
+  function folderOk(): boolean {
+    const now = folderProblem(root, cfg);
+    if (now !== problem) {
+      problem = now;
+      if (now) {
+        // Whatever comes back gets a fresh watcher and a full catch-up: a
+        // watcher on a folder that was renamed away and back reports nothing.
+        syncedDir = watchedDir = undefined;
+        log(`sync suspended: ${FOLDER_PROBLEM[now]}`);
+        report({ state: "error", reason: FOLDER_PROBLEM[now] });
+      } else {
         log("folder reappeared — resuming sync");
         report({ state: "synced" });
-      } else {
-        const reason =
-          next === "unreadable"
-            ? "folder unreadable (permission denied?)"
-            : "folder moved or deleted?";
-        log(`sync suspended: ${reason}`);
-        report({ state: "error", reason });
       }
     }
-    if (liveness === "alive" && !rewatch && watchedDir && dirIdentity() !== watchedDir) {
-      log("a different folder is now at this path — catching up");
-      recovered = true;
-      rewatch = true;
-    }
-    return liveness === "alive";
+    return now === undefined;
+  }
+
+  /** The path still holds the directory the index describes. Two stats: cheap
+   * enough to ask before every batch and every path. */
+  function stillMine(): boolean {
+    return (
+      syncedDir !== undefined &&
+      checkRootLiveness(root) === "alive" &&
+      dirIdentity(root) === syncedDir
+    );
+  }
+
+  /** In step: local changes can be applied as they come. */
+  function inStep(): boolean {
+    return stillMine() && (watcher === undefined || watchedDir === syncedDir);
   }
 
   // Single-threaded executor: every index/cursor mutation runs here, in order,
@@ -296,26 +320,18 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     pending.set(path, coalesceHint(pending.get(path), hint));
   }
 
-  // Whether there is pending work it is safe to apply, dropping what isn't.
+  // Whether there is pending work it is safe to apply, dropping what isn't. A
+  // Finder move of the root fires an `unlink` per file, each of which would
+  // reconcile to a `pushDelete`; a watcher on a folder that was swapped for
+  // another reports on the wrong directory. Unless the folder is in step, the
+  // whole queue goes: the catch-up that comes first looks at the disk instead.
   function drainable(): boolean {
     if (pending.size === 0) return false;
-    // Root-liveness gate for the watcher path (R12): a Finder move/rename of the
-    // root fires an `unlink` per file, each queued as a `{ local: true }` hint
-    // that would reconcile to a `pushDelete`. If the marker is gone, drop the
-    // whole burst unapplied — this is the delete flood that fires within seconds
-    // of a drag and has no mass-delete guard of its own.
-    if (!ensureAlive()) {
+    if (!folderOk() || !inStep()) {
       pending.clear();
       return false;
     }
-    // While the watcher is known to be stale, what it reported describes a
-    // directory that has gone: an `unlink` for every file of a folder that was
-    // swapped for another would otherwise delete them from the workspace. The
-    // catch-up pass that follows the new watcher looks at the disk instead.
-    if (rewatch) {
-      for (const [path, hint] of pending) if ("local" in hint) pending.delete(path);
-    }
-    return pending.size > 0;
+    return true;
   }
 
   async function applyHint(ctx: SyncContext, path: string, hint: Hint): Promise<void> {
@@ -347,8 +363,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
       summary: emptySummary(),
       oversizeWarned,
       refusedCreates,
+      stillMine,
     };
     let failures = 0;
+    let lost = false; // the folder stopped being this one part-way
     // A revoked key surfaces on the transfer path too (get/put/delete), not only
     // on `changes()`. Left as a plain per-path failure it would be logged and
     // then buried under this drain's closing `synced` report — the daemon would
@@ -364,6 +382,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         // download failed it is a no-op, not a success; a full pass clears it.
         if (!("local" in hint)) noteSuccess(path);
       } catch (e) {
+        if (e instanceof FolderChangedError) {
+          lost = true;
+          return;
+        }
         failures += 1;
         if (e instanceof AuthError) authFailure ??= e;
         noteFailure(path, errMsg(e));
@@ -376,7 +398,14 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // index keys); the whole drain runs inside one `exclusive` turn and the
     // index is persisted once below, so the single-writer invariant holds. Paths
     // enqueued mid-drain (e.g. the watcher firing) are picked up by the loop.
-    while (pending.size > 0) {
+    while (pending.size > 0 && !stopped) {
+      // Checked again before every batch, not just once: renamed while the
+      // first batch uploads, the next one would see its files as deleted.
+      if (lost || !stillMine()) {
+        lost = true;
+        pending.clear();
+        break;
+      }
       const batch: Array<[string, Hint]> = [];
       for (const path of pending.keys()) {
         batch.push([path, pending.get(path) as Hint]);
@@ -386,11 +415,12 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
       await Promise.all(batch.map(([path, hint]) => reconcileOne(path, hint)));
     }
 
-    if (indexDirty) {
-      saveIndex(root, index, cfg.workspaceId);
-      indexDirty = false;
-    }
+    // Never written into a folder that has gone (it would recreate `.treehouse/`
+    // at the vacated path) or into another one; the catch-up reloads it.
+    if (indexDirty && !lost && stillMine()) saveIndex(root, index, cfg.workspaceId);
+    indexDirty = false;
     logSummary(ctx.summary);
+    if (lost) folderOk(); // say why, if the folder is gone
     // A typed auth failure is terminal, so it must not be papered over by the
     // `synced` report below. Report it here (covering the watcher drain, which
     // has no poll-loop wrapper) and rethrow so the poll path leaves the cursor
@@ -451,7 +481,13 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   // silently here (runSync's own summary is otherwise discarded) or re-warned on
   // every reconcile. Also adopts the baseline runSync persisted.
   async function fullSync(): Promise<SyncSummary> {
-    const summary = await runSync(root, cfg, api, oversizeWarned, refusedCreates);
+    const summary = await runSync(root, cfg, api, oversizeWarned, refusedCreates, () => stopped);
+    if (summary.rootLost) {
+      // The pass refused the folder or gave up part-way; it wrote nothing, and
+      // the index it would have read is not this one's.
+      folderOk();
+      return summary;
+    }
     index = loadIndex(root, cfg.workspaceId); // runSync persisted its own baseline; adopt it
     logOversize(summary);
     reportReadOnly(summary);
@@ -464,13 +500,41 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     return summary;
   }
 
-  async function bootstrap(): Promise<void> {
-    // Read head BEFORE the full list so a write landing during runSync is not
-    // lost: it gets seq > cursor and is replayed by the poller.
+  // A full pass, with the cursor moved to the head read before it (read BEFORE
+  // the full list, so a write landing during the pass gets seq > cursor and is
+  // replayed by the poller). It is the first sync, the periodic safety net and
+  // the catch-up for a folder that came back or was replaced: then a fresh
+  // watcher comes first, so a file saved before it is ready is found by the
+  // pass and one saved after is reported by it. The pass reads the index that
+  // lives in the folder, so unchanged files are not uploaded again. Returns the
+  // pass's summary, or undefined if it didn't complete (the folder changed, a
+  // stop) — then nothing is marked in step, and the next poll tries again.
+  // Like a poll, a later pass leaves the cursor where it was if a path failed,
+  // so the poll replays that window and retries it rather than leave it for
+  // the next pass; the first one always moves it, rather than replay the
+  // whole feed for one failing file.
+  async function fullPass(first = false): Promise<SyncSummary | undefined> {
+    const dir = dirIdentity(root);
+    if (watcher && watchedDir !== dir) {
+      await watcher.close();
+      if (stopped) return undefined;
+      watcher = watch();
+      await watcher.ready; // close() releases this, so a stop() here can't hang
+      if (stopped) return undefined;
+      log("watching the folder again");
+    }
     const headBefore = (await api.changes(0, 0)).head;
     const summary = await fullSync();
-    cursor = headBefore;
+    if (summary.rootLost || stopped || dirIdentity(root) !== dir) return undefined;
+    syncedDir = dir;
+    if (first || summary.failed.length === 0) cursor = Math.max(cursor, headBefore);
     saveCursor(root, cursor);
+    return summary;
+  }
+
+  async function bootstrap(): Promise<void> {
+    const summary = await fullPass(true);
+    if (!summary) return;
     log(
       `bootstrap: ${summary.pulled.length}↓ ${summary.pushed.length}↑ ${summary.deleted.length}✗`,
     );
@@ -481,12 +545,14 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     }
   }
 
+  const IDLE: PollResult = { applied: 0, head: 0, full: false, failed: 0 };
+
   async function pollOnce(): Promise<PollResult> {
     return exclusive(async () => {
-      // Root-liveness gate for the poll path (R12): while lost, skip the whole
-      // cycle — no network, no apply (a pull would writeAtomic into a dead root).
-      // The next cycle re-checks the marker and re-attaches when it reappears.
-      if (!ensureAlive()) return { applied: 0, head: 0, full: false, failed: 0 };
+      // While the folder is missing, unreadable or another workspace's, skip
+      // the whole cycle — no network, no apply (a pull would write into a dead
+      // root). The next cycle checks again.
+      if (!folderOk()) return IDLE;
       try {
         return await pollBody();
       } catch (e) {
@@ -508,11 +574,12 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   }
 
   function watch(): Watcher {
-    watchedDir = dirIdentity();
+    const gen = ++watchGen;
+    watchedDir = dirIdentity(root);
     return startWatcher({
       root,
       onEvent: (e) => {
-        if (rewatch) return; // stale watcher: see drainPending
+        if (gen !== watchGen) return; // a replaced watcher
         enqueue(e.path, { local: true });
         void exclusive(drainPending).catch((err) => {
           log(`watcher drain failed: ${errMsg(err)}`);
@@ -523,44 +590,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
       // sees it missing, so this alone must lead to a fresh watcher and a
       // catch-up for whatever changed in between.
       onRootGone: () => {
-        recovered = true;
-        rewatch = true;
+        if (gen === watchGen) watchedDir = undefined;
       },
       watchFactory: opts.watchFactory,
     });
-  }
-
-  // Replace a watcher left bound to a root that went away. Runs inside an
-  // exclusive turn, with the root alive, BEFORE the catch-up pass: a file saved
-  // before the new watcher is ready is found by that pass, one saved after is
-  // reported by the watcher, so none falls between them (start() relies on the
-  // same order). Closing the old watcher and starting a new one (initial files
-  // ignored) issue no events, so neither can propagate a delete.
-  async function rewatchIfNeeded(): Promise<void> {
-    if (!rewatch || !watcher || stopped) return; // before start() wires one, it will
-    await watcher.close();
-    if (stopped) return;
-    watcher = watch();
-    await watcher.ready; // close() releases this, so a stop() here can't hang
-    if (stopped) return;
-    rewatch = false;
-    log("watching the folder again");
-  }
-
-  // A full pass, with the cursor moved to the head read before it: the periodic
-  // safety net, and the catch-up once a lost folder is back. The pass reads the
-  // on-disk index (which came back with the folder), so unchanged files
-  // reconcile to no-ops and are not re-uploaded. `recovered` is cleared only
-  // AFTER it succeeds — if it throws (a transient network blip), the next poll
-  // must retry it, not skip it.
-  async function fullPass(): Promise<void> {
-    await rewatchIfNeeded();
-    if (stopped) return;
-    const headBefore = (await api.changes(0, 0)).head;
-    await fullSync();
-    cursor = Math.max(cursor, headBefore);
-    saveCursor(root, cursor);
-    recovered = false;
   }
 
   // Queue a page of the change feed for the drain.
@@ -603,24 +636,21 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   }
 
   async function pollBody(): Promise<PollResult> {
-    if (recovered || rewatch) {
-      await fullPass(); // catch up on changes made, on either side, while lost
-      if (stopped) return { applied: 0, head: 0, full: false, failed: 0 };
-    }
+    // Catch up first with a folder that came back or was replaced; until that
+    // succeeds nothing local is applied to it.
+    if (!inStep() && !(await fullPass())) return IDLE;
     const { changes, head, nextSeq } = await api.changes(cursor, PAGE_LIMIT);
     const { applied, regainedAccess } = queueChanges(changes);
     const failures = await drainPending(); // applies + flushes index BEFORE the cursor advances
-    // The root went away while this window was in flight: the drain applied
-    // nothing, so the cursor must not pass it — and saving it would recreate
-    // `.treehouse/` under the vacated path. The catch-up on return covers it.
-    if (liveness !== "alive") return { applied: 0, head, full: false, failed: 0 };
-    if (regainedAccess) {
-      // Pull the now-visible files. runSync re-lists the whole workspace, so it
-      // picks up everything the access grant exposed regardless of subtree size.
-      // Via fullSync (not a bare runSync) so this path keeps sharing the engine's
-      // `oversizeWarned` set and still reports oversize files.
-      await fullSync();
-    }
+    // The folder went away while this window was in flight (checked even for
+    // an empty page): the cursor must not pass it — and saving it would
+    // recreate `.treehouse/` at the vacated path. The catch-up covers it.
+    if (!stillMine()) return IDLE;
+    // Pull the now-visible files. runSync re-lists the whole workspace, so it
+    // picks up everything the access grant exposed regardless of subtree size.
+    // Via fullSync (not a bare runSync) so this path keeps sharing the engine's
+    // `oversizeWarned` set and still reports oversize files.
+    if (regainedAccess && (await fullSync()).rootLost) return IDLE;
     // Only advance the cursor when every event in this window applied. If any
     // failed, leave the cursor put so the next poll re-fetches and retries the
     // window (succeeded paths re-apply as no-ops). Don't drain-immediately on a
@@ -641,24 +671,22 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         // A lost root would make runSync short-circuit and loadIndex read an
         // empty baseline off the dead path, clobbering our in-memory index — so
         // skip the whole reconcile while lost (and never advance the cursor).
-        if (!ensureAlive()) return;
-        await fullPass();
-        log("periodic reconcile complete");
+        if (folderOk() && (await fullPass())) log("periodic reconcile complete");
       });
     } catch (e) {
       log(`periodic reconcile failed: ${errMsg(e)}`);
     }
   }
 
-  let streak = 0; // polls in a row that failed or left paths unapplied
+  const backoff = createBackoff(pollMs); // polls in a row that failed or left paths unapplied
   let pollError: string | undefined; // the poll error last logged
 
   /** How long to wait after a poll; 0 when a full page means more to drain now. */
   function waitAfter({ full, failed }: PollResult): number {
     if (pollError !== undefined) log("poll working again");
     pollError = undefined;
-    if (failed > 0) return retryDelay(++streak, pollMs, "paths");
-    streak = 0;
+    if (failed > 0) return backoff.after("paths");
+    backoff.reset();
     return full ? 0 : pollMs;
   }
 
@@ -666,7 +694,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     const msg = errMsg(e);
     if (msg !== pollError) log(`poll error: ${msg} — retrying with backoff`);
     pollError = msg;
-    return retryDelay(++streak, pollMs, e instanceof AuthError ? "auth" : "network");
+    return backoff.after(e instanceof AuthError ? "auth" : "network");
   }
 
   async function pollLoop(): Promise<void> {
@@ -703,13 +731,20 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   }
 
   async function start(): Promise<void> {
-    const existing = loadCursor(root);
-    if (existing !== undefined) cursor = existing;
-    // If the root is already lost at start, skip bootstrap (a full reconcile that
-    // would misread the empty scan and, worse, recreate dirs under the dead
-    // path). The poll loop re-checks liveness and the recovery path runs the
-    // catch-up reconcile once the marker reappears.
-    if (ensureAlive() && existing === undefined) await bootstrap();
+    // If the folder is already unusable at start, skip bootstrap (a full pass
+    // that would misread the empty scan and, worse, recreate dirs under the
+    // dead path). The poll loop checks again and catches up once it is back.
+    if (folderOk()) {
+      const existing = loadCursor(root);
+      if (existing !== undefined) {
+        cursor = existing;
+        syncedDir = dirIdentity(root); // its own index came with it
+      } else {
+        // In the exclusive turn, so a stop() waits for it rather than return
+        // while it is still downloading and about to save a cursor.
+        await exclusive(bootstrap);
+      }
+    }
     if (stopped) return;
 
     watcher = watch();
@@ -723,12 +758,11 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     void pollLoop();
     reconcileTimer = setInterval(() => void periodicReconcile(), reconcileMs);
 
-    // On restart, bootstrap is skipped (the cursor already exists) and the
-    // watcher ignores files that exist at startup — so local files added while
-    // the daemon was down, or left unsynced by an interrupted run, would wait a
-    // whole reconcile interval to upload. Run one reconcile now so they sync
-    // promptly instead of up to `reconcileMs` later.
-    if (existing !== undefined) void periodicReconcile();
+    // The watcher ignores files that exist when it starts — so local files
+    // added while the daemon was down, left unsynced by an interrupted run, or
+    // saved between the first sync's scan and the watcher being ready, would
+    // wait a whole reconcile interval to upload. Run one reconcile now.
+    void periodicReconcile();
 
     log(`watching ${root} (poll ${pollMs}ms, cursor ${cursor})`);
   }

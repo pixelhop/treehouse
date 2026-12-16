@@ -137,6 +137,9 @@ describe("runSync mass-delete guard", () => {
     const root = tmp();
     seedSyncedFolder(root, { "a.md": "A" }); // baseline stamped with workspace "w"
     const otherWs: Config = { ...cfg, workspaceId: "different" };
+    // Connected again to another workspace: its config says so, the index
+    // left behind is still the old workspace's.
+    writeFileSync(join(root, ".treehouse", "config.json"), JSON.stringify(otherWs));
     const { api, deletes, puts } = fakeApi();
 
     const s = await runSync(root, otherWs, api);
