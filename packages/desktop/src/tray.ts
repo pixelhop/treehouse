@@ -16,6 +16,7 @@ import {
   folderMenu,
   folderTitle,
   noticeHeadline,
+  syncControls,
   trayGlyph,
   trayIconKind,
   trayTooltip,
@@ -325,8 +326,13 @@ function runFolderAction(id: FolderActionId, dir: DirStatus): void {
   }
 }
 
+/** Whether this Mac revoked the folder's key by signing out (`Link.keyRevoked`). */
+function keyGone(root: string): boolean {
+  return loadLinks().some((l) => l.root === root && l.keyRevoked === true);
+}
+
 function folderSubmenu(dir: DirStatus, running: boolean): MenuItemConstructorOptions[] {
-  const menu = folderMenu(dir, { running });
+  const menu = folderMenu(dir, { running, keyGone: keyGone(dir.root) });
   return [
     // Why it can't sync, then where it lives (R8): informational, never clickable.
     ...menu.reason.map((label) => ({ label, enabled: false })),
@@ -338,6 +344,12 @@ function folderSubmenu(dir: DirStatus, running: boolean): MenuItemConstructorOpt
       click: () => runFolderAction(action.id, dir),
     })),
   ];
+}
+
+/** Pause or resume these folders, then redraw the menu once they have all settled. */
+async function setPausedAll(roots: string[], paused: boolean): Promise<void> {
+  await Promise.allSettled(roots.map((root) => applyPause(root, paused).catch(onActionError)));
+  await refresh();
 }
 
 function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
@@ -369,7 +381,8 @@ function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
   // zero-folder menu needs it most, and it is the only way to add a second one.
   items.push({ label: "Add a Folder…", click: () => actions?.addFolder() });
 
-  if (!snapshot.running) {
+  const controls = syncControls(snapshot.dirs, { running: snapshot.running, keyGone });
+  if (controls.start) {
     // The daemon is down — offer to start it (sync otherwise stays stopped).
     items.push({
       label: "Start Sync",
@@ -378,32 +391,25 @@ function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
   }
 
   items.push({ type: "separator" });
-  const anyPaused = snapshot.dirs.some((d) => d.state === "paused");
-  const anyActive = snapshot.dirs.some((d) => d.state !== "paused");
-  if (anyActive) {
+  if (controls.pause.length > 0) {
     items.push({
       label: "Pause Syncing",
       // Refresh only once every folder has settled. applyPause is async (setPaused
       // + an IPC reload), so refreshing immediately re-rendered the menu from state
       // the writes hadn't reached yet — leaving it stale until the next 5s poll.
-      click: () => {
-        const pending = snapshot.dirs
-          .filter((d) => d.state !== "paused")
-          .map((d) => applyPause(d.root, true).catch(onActionError));
-        void Promise.allSettled(pending).then(refresh);
-      },
+      click: () => void setPausedAll(controls.pause, true),
     });
   }
-  if (anyPaused) {
+  const reconnect = snapshot.dirs.find((d) => d.root === controls.reconnect);
+  if (controls.resume.length > 0 || reconnect) {
     // A global counterpart to Pause so a signed-in user can resume every folder at
-    // once (per-folder Resume also stays available in each submenu).
+    // once (per-folder Resume also stays available in each submenu). A folder
+    // paused by signing out is connected again instead, which opens the window.
     items.push({
-      label: "Resume Syncing",
+      label: reconnect ? "Resume Syncing…" : "Resume Syncing",
       click: () => {
-        const pending = snapshot.dirs
-          .filter((d) => d.state === "paused")
-          .map((d) => applyPause(d.root, false).catch(onActionError));
-        void Promise.allSettled(pending).then(refresh);
+        void setPausedAll(controls.resume, false);
+        if (reconnect) actions?.reAuthenticate(reconnect);
       },
     });
   }

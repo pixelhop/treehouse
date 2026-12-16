@@ -171,7 +171,7 @@ Exactly **one healthy daemon** must survive every combination.
   app's sign-in first when no one is signed in.
 - ☐ Kill the daemon → every folder reads **Sync isn't running** (never **Up to date**),
   a paused one still reads **Paused** and one whose key was lost **Sign in needed**, the icon shows the warning glyph, and the menu
-  offers **Start Sync**. No crash. Pausing or resuming a folder from the menu while the
+  offers **Start Sync** and no top-level **Pause Syncing**. No crash. Pausing or resuming a folder from the menu while the
   daemon is down shows the new state straight away.
 - ☐ **Quit (sync continues)** closes the UI and the app exits on the **first** click,
   with the window open or closed, and leaves the daemon running. `kill <pid>` (SIGTERM)
@@ -196,7 +196,19 @@ Exactly **one healthy daemon** must survive every combination.
   the window as it was.
 - ☐ Sign out → opening the workspace window **prompts for sign-in again** (partition
   cleared) and local files are intact (AE2). Every folder shows **Paused**, and signing
-  in again as anyone leaves them paused until Re-authenticate or Resume Syncing.
+  in again as anyone leaves them paused. Each one's menu says **Resume Syncing…**:
+  choosing it goes straight to giving the folder a new key (sign-in first when signed
+  out) and the folder syncs, without ever showing **Sign in needed**. The main menu's
+  **Resume Syncing…** does that for one folder and resumes the ordinarily paused ones.
+  Signing out a second time doesn't warn that keys are still active, and **Stop Syncing
+  This Folder…** works on a signed-out folder. A folder whose key couldn't be revoked
+  still says **Resume Syncing**, without the dots.
+- ☐ Labels with "&" keep it: a folder named `R&D` reads **R&D** in the menu bar, and a
+  folder macOS won't let Treehouse read says "Privacy & Security > Files & Folders".
+- ☐ **Quit with a dialog open.** Leave **Stop Syncing This Folder…**'s confirmation
+  open and choose Quit. Known to fail today: the app stays running, also once the
+  dialog is closed. macOS runs a dialog with no window behind it in a loop of its own,
+  and Electron's quit doesn't finish from inside that loop. Record what you see.
 - ☐ **Show Logs in Finder** opens `~/Library/Logs/Treehouse/`, which holds `daemon.log`,
   `app.log` and (once the updater has run) `updater.log`. Double-clicking a `.log` opens
   it in Console.app.

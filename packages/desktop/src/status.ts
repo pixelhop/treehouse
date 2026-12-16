@@ -236,16 +236,9 @@ export function displayPath(path: string, home: string = homedir()): string {
  */
 export function folderMenu(
   dir: DirStatus,
-  opts: { home?: string; now?: number; running?: boolean } = {},
+  opts: { home?: string; now?: number; running?: boolean; keyGone?: boolean } = {},
 ): FolderMenu {
   const { home, now = Date.now(), running = true } = opts;
-  const stateAction: FolderAction =
-    dir.state === "auth-lost"
-      ? { id: "reauthenticate", label: "Re-authenticate…" }
-      : dir.state === "paused"
-        ? { id: "resume", label: "Resume Syncing" }
-        : { id: "pause", label: "Pause Syncing" };
-
   return {
     path: displayPath(dir.root, home),
     reason: reasonLines(dir, running),
@@ -256,9 +249,46 @@ export function folderMenu(
     actions: [
       { id: "open-folder", label: "Open in Finder" },
       { id: "open-workspace", label: "Open Workspace" },
-      stateAction,
+      stateAction(dir, opts.keyGone === true),
       { id: "relocate", label: "Change Location…" },
       { id: "unlink", label: "Stop Syncing This Folder…" },
     ],
+  };
+}
+
+/** Pause, resume or re-authenticate, by state. A folder paused by signing out
+ * has no key left to resume with (`Link.keyRevoked`): resuming it means
+ * connecting it again, so it says Resume and does that. */
+function stateAction(dir: DirStatus, keyGone: boolean): FolderAction {
+  if (dir.state === "auth-lost") return { id: "reauthenticate", label: "Re-authenticate…" };
+  if (dir.state !== "paused") return { id: "pause", label: "Pause Syncing" };
+  return keyGone
+    ? { id: "reauthenticate", label: "Resume Syncing…" }
+    : { id: "resume", label: "Resume Syncing" };
+}
+
+/** What the menu's own Start, Pause and Resume items do; empty lists mean no item. */
+export interface SyncControls {
+  /** The sync service isn't running: offer to start it. */
+  start: boolean;
+  /** The folders Pause Syncing pauses. None while nothing runs: nothing is syncing. */
+  pause: string[];
+  /** The paused folders Resume Syncing resumes directly. */
+  resume: string[];
+  /** A folder paused by signing out, which Resume Syncing connects again. One:
+   * connecting is a flow in the window, and the rest say Resume in their own menus. */
+  reconnect?: string;
+}
+
+export function syncControls(
+  dirs: DirStatus[],
+  opts: { running: boolean; keyGone: (root: string) => boolean },
+): SyncControls {
+  const paused = dirs.filter((d) => d.state === "paused");
+  return {
+    start: !opts.running,
+    pause: opts.running ? dirs.filter((d) => d.state !== "paused").map((d) => d.root) : [],
+    resume: paused.filter((d) => !opts.keyGone(d.root)).map((d) => d.root),
+    reconnect: paused.find((d) => opts.keyGone(d.root))?.root,
   };
 }

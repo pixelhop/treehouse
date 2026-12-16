@@ -121,6 +121,9 @@ export async function signOut(): Promise<{
  */
 export async function revokeFolderKey(root: string): Promise<void> {
   const link = appOwnedLinks().find((l) => l.root === root);
+  // Signing out already revoked it. Asking again, signed out, can only fail, and
+  // would stop the folder from being disconnected at all.
+  if (link?.keyRevoked) return;
   let cfg: { apiBase: string; keyId?: string } | null = null;
   try {
     cfg = loadConfig(root);

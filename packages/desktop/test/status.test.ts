@@ -16,6 +16,7 @@ import {
   noticeLine,
   reasonLines,
   recentNotices,
+  syncControls,
   trayGlyph,
   trayIconKind,
   trayTooltip,
@@ -183,6 +184,51 @@ describe("per-folder menu (U8)", () => {
     const actions = folderMenu(dir("synced")).actions;
     expect(new Set(actions.map((a) => a.id)).size).toBe(actions.length);
     for (const a of actions) expect(a.label.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a folder whose key was revoked by signing out", () => {
+  const gone = (root: string) => root === "/h/Treehouse/Gone";
+  const signedOut = dir("paused", { root: "/h/Treehouse/Gone" });
+
+  it("resumes by connecting again, never with the revoked key", () => {
+    const actions = folderMenu(signedOut, { keyGone: true }).actions;
+    expect(actions.map((a) => a.id)).not.toContain("resume");
+    expect(actions.find((a) => a.id === "reauthenticate")?.label).toBe("Resume Syncing…");
+  });
+
+  it("an ordinary paused folder still resumes directly", () => {
+    expect(folderMenu(dir("paused"), { keyGone: false }).actions.map((a) => a.id)).toContain(
+      "resume",
+    );
+  });
+
+  it("Resume Syncing resumes the ordinary paused folders and reconnects one signed-out folder", () => {
+    const controls = syncControls([dir("paused"), signedOut, dir("synced", { root: "/x" })], {
+      running: true,
+      keyGone: gone,
+    });
+    expect(controls.resume).toEqual(["/h/Treehouse/Acme"]);
+    expect(controls.reconnect).toBe("/h/Treehouse/Gone");
+    expect(controls.pause).toEqual(["/x"]);
+  });
+});
+
+describe("top-level sync controls", () => {
+  const none = () => false;
+
+  it("offers Start Sync, and no Pause, when the sync service isn't running", () => {
+    const controls = syncControls([dir("synced")], { running: false, keyGone: none });
+    expect(controls.start).toBe(true);
+    expect(controls.pause).toEqual([]);
+  });
+
+  it("offers Pause, and no Start Sync, when it is running", () => {
+    const controls = syncControls([dir("synced")], { running: true, keyGone: none });
+    expect(controls.start).toBe(false);
+    expect(controls.pause).toEqual(["/h/Treehouse/Acme"]);
+    expect(controls.resume).toEqual([]);
+    expect(controls.reconnect).toBeUndefined();
   });
 });
 
