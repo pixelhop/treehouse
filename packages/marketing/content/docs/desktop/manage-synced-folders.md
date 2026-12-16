@@ -3,7 +3,7 @@ title: Manage synced folders
 description: Check sync status, pause, move or stop syncing a folder, add another workspace, and sign out, all from the Treehouse icon in your menu bar.
 type: how-to
 position: 3
-updated: 2026-12-17
+updated: 2026-12-16
 related:
   - /docs/desktop/how-sync-works
   - /docs/desktop/sync-with-the-cli
