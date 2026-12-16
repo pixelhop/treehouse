@@ -286,6 +286,17 @@ counts as signed out (`readSessionAnswer` in `workspace-ui/app/utils/serverReach
 a lookup that fails goes to `/unreachable`, which waits for the server and then
 carries on. Nothing about the partition or the keys changes while the server is down.
 
+**Amended 2026-12-16: the window opens while the server is down, and the menu bar's
+Sign Out clears it.** Opening the window asks the web app origin for its descriptor,
+and a failed lookup used to mean no window at all, so the screen above was never seen.
+Now main falls back to the API origin recorded in the config of a folder connected
+through that same web app (`recordedServer` in `origins.ts`), held to the descriptor's
+rules. Trust is unchanged: the app origin is still one this Mac already trusts, and the
+API origin is one it already syncs with. With nothing recorded, a native dialog names
+the server. Separately, a sign-out the page didn't ask for (the menu bar's) takes the
+window to the bundle's sign-in page and clears its history; wiping the partition alone
+left the page that was on screen readable.
+
 ## Why This Matters
 
 **The cookie-partition trap (validated P0):** the shell's partition is a _separate cookie jar_ from the user's browser. Anything a web flow sets browser-side — session, and critically better-auth's _active organization_ — does not exist in the webview's session. The invite flow accepted membership in the browser (which called `setActive`), but the webview session fell back to the user's personal org, so the org-scoped workspace list omitted the invited workspace and the device grant livelocked (mint → mismatch → revoke → identical retry).

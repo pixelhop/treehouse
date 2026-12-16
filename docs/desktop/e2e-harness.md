@@ -63,6 +63,7 @@ node scripts/desktop-e2e.mjs answer 1 '#6'         # …a specific dialog, when 
 node scripts/desktop-e2e.mjs tray                  # the menubar menu as the app last drew it
 node scripts/desktop-e2e.mjs tray 'Add a Folder…'  # click a top-level item
 node scripts/desktop-e2e.mjs tray Docs 'Re-authenticate'   # …or an item in a folder's submenu
+node scripts/desktop-e2e.mjs tray 'Quit (sync continues)'  # quit as the menu does: the app should exit at once
 ```
 
 Setting the app up is the bundle's `/setup` page, so `D get url` stays on
