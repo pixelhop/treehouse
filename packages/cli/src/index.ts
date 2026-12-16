@@ -9,10 +9,11 @@ import {
   cmdStop,
   cmdUnlink,
   cmdUpdate,
+  syncReport,
 } from "./commands";
 import { loadConfig } from "./config";
 import { runDaemon } from "./daemon";
-import { createEngine, readOnlyLine } from "./engine";
+import { createEngine } from "./engine";
 import { positionals } from "./args";
 import { runLogin } from "./login";
 import { LOG_FILES, type LogName } from "./paths";
@@ -277,34 +278,10 @@ async function main(): Promise<void> {
   }
 
   // One-shot full reconcile.
-  const s = await runSync(root, cfg);
-  const parts: string[] = [];
-  if (s.pulled.length) parts.push(`↓ ${s.pulled.length}`);
-  if (s.pushed.length) parts.push(`↑ ${s.pushed.length}`);
-  if (s.deleted.length) parts.push(`✗ ${s.deleted.length}`);
-  console.log(parts.length ? `synced  ${parts.join("  ")}` : "up to date");
-  if (s.conflicts.length) {
-    console.log(`⚠ ${s.conflicts.length} conflict(s) — both versions kept:`);
-    for (const c of s.conflicts) console.log(`   ${c}`);
-  }
-  if (s.refusedDeletes.length) {
-    console.log(
-      `⚠ kept ${s.refusedDeletes.length} local file(s) the remote was missing — re-uploaded instead of deleting (looks like a reset or wrong workspace).`,
-    );
-  }
-  for (const n of s.readOnly) console.log(`⚠ ${readOnlyLine(n)}`);
-  if (s.oversize.length) {
-    console.log(`⚠ skipped ${s.oversize.length} file(s) over the upload size limit:`);
-    for (const o of s.oversize) console.log(`   ${o}`);
-  }
-  // A per-path failure no longer aborts the pass (the rest of the workspace
-  // syncs and is baselined), but a one-shot run still has to report it as a
-  // failure so a script or CI step doesn't read a partial sync as a clean one.
-  if (s.failed.length) {
-    console.error(`⚠ ${s.failed.length} file(s) failed — rerun to retry:`);
-    for (const f of s.failed) console.error(`   ${f.path}: ${f.reason}`);
-    process.exitCode = 1;
-  }
+  const report = syncReport(await runSync(root, cfg));
+  for (const line of report.out) console.log(line);
+  for (const line of report.err) console.error(line);
+  if (!report.ok) process.exitCode = 1;
 }
 
 main().catch((e: unknown) => {

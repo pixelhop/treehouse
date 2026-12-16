@@ -139,7 +139,7 @@ The CLI follows the same [versions and conflicts](/docs/agents/handbook/versions
 - **Another workspace's folder.** If the folder's `.treehouse/config.json` names a different workspace or server from the one it was linked to, the daemon pauses that folder and uploads nothing from it, until the original folder is back or you run `treehouse login --force` in it.
 - **Key revoked.** If the key stops working (`401` or `403`), the folder shows **sign in** in `treehouse status` and the daemon retries less and less often, at most every 5 minutes. Run `treehouse login --force` in the folder to reconnect; sync restarts at once.
 - **Access removed.** When someone makes a file or folder private and you lose access, the CLI deletes your local copy of it.
-- **One file failing** doesn't stop the rest. A one-shot `treehouse sync` reports the failures and exits with status 1.
+- **One file failing** doesn't stop the rest. A one-shot `treehouse sync` reports the failures and exits with status 1. It also exits with status 1, saying why, when it refuses the whole folder, for example because it can't read part of it.
 
 ## With the desktop app
 
