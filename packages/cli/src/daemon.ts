@@ -36,6 +36,9 @@ export type DirNotice = SyncNotice & { at: string };
 const NOTICE_LIMIT = 20;
 
 const RETRY_MS = 30_000;
+// A folder whose key was refused waits longer: signing in again sends a reload,
+// which starts it at once, so this retry only matters if nothing else happens.
+const AUTH_RETRY_MS = 5 * 60_000;
 const UPDATE_CHECK_MS = 24 * 60 * 60_000;
 
 export function readPid(): number | undefined {
@@ -82,6 +85,9 @@ export async function runDaemon(): Promise<void> {
   // Credential each running engine was built with, so `reload` can spot a folder
   // that has been re-keyed underneath it.
   const fingerprints = new Map<string, string>();
+  // The last start failure logged per folder, so a folder retried every 30
+  // seconds for days logs its failure once, not on every attempt.
+  const startErrors = new Map<string, string>();
   let stopping = false;
 
   /** True when the folder's on-disk credential differs from the running engine's. */
@@ -171,6 +177,7 @@ export async function runDaemon(): Promise<void> {
       if (engines.get(link.root) !== engine) return;
       record(link, "syncing", engine);
       logLine(link.root, "syncing");
+      startErrors.delete(link.root);
     } catch (e) {
       // Release the claim so the retry below — or a later reload — can try
       // again, and make sure a half-started engine isn't left watching.
@@ -185,23 +192,28 @@ export async function runDaemon(): Promise<void> {
       // reported as a generic folder error it surfaces as whichever file
       // happened to be in flight ("put <path> failed: 401") and the tray offers
       // no way out, when the actionable state is auth-lost + "Re-authenticate…".
-      if (e instanceof AuthError) {
+      const auth = e instanceof AuthError;
+      const retryMs = auth ? AUTH_RETRY_MS : RETRY_MS;
+      if (auth) {
         record(
           link,
           "auth-lost",
           undefined,
           "sign-in required — the workspace key was revoked or expired",
         );
-        logLine(link.root, `auth lost: ${msg} — retrying in ${RETRY_MS / 1000}s`);
       } else {
         record(link, "error", undefined, msg);
-        logLine(link.root, `error: ${msg} — retrying in ${RETRY_MS / 1000}s`);
+      }
+      const line = `${auth ? "auth lost" : "error"}: ${msg}`;
+      if (startErrors.get(link.root) !== line) {
+        logLine(link.root, `${line} — retrying every ${retryMs / 1000}s`);
+        startErrors.set(link.root, line);
       }
       setTimeout(() => {
         // Don't resurrect a dir the user has since unlinked or paused.
         const stillActive = loadLinks().some((l) => l.root === link.root && !l.paused);
         if (!stopping && stillActive && !engines.has(link.root)) void startDir(link);
-      }, RETRY_MS).unref();
+      }, retryMs).unref();
     }
   }
 
@@ -238,11 +250,15 @@ export async function runDaemon(): Promise<void> {
       if (!linked.has(root)) {
         statuses.delete(root);
         notices.delete(root);
+        startErrors.delete(root);
       }
     }
     for (const link of links) {
       if (!engines.has(link.root)) await startDir(link);
     }
+    // A reload is someone acting on their folders (signing in, resuming, a
+    // `treehouse` command): retry anything that is waiting out a failure now.
+    for (const engine of engines.values()) engine.wake();
   }
 
   async function shutdown(): Promise<void> {

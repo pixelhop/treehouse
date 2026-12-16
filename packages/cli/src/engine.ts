@@ -35,6 +35,23 @@ const PAGE_LIMIT = 500;
 // folder with hundreds of children). Bounded so we don't flood the API.
 const CONCURRENCY = 8;
 
+// How long the poll loop waits after a poll that failed, or that left paths it
+// couldn't apply: doubling from the poll interval up to a cap, and back to the
+// poll interval after the first clean poll. A revoked key can wait longest:
+// signing in again restarts the folder's engine (the daemon's reload spots the
+// new key), so nothing waits on this retry. A lost network keeps a short cap so
+// sync resumes soon after it returns. Paths that keep failing hold the feed
+// cursor (their window is refetched and re-applied each time), so this cap is
+// how late other remote changes in the folder can arrive while they fail;
+// local changes upload through the watcher regardless.
+const RETRY_CAP_MS = { auth: 5 * 60_000, network: 30_000, paths: 10_000 } as const;
+export type RetryCause = keyof typeof RETRY_CAP_MS;
+
+/** Wait before the next poll after `streak` failed polls in a row (1 = the first). */
+export function retryDelay(streak: number, pollMs: number, cause: RetryCause): number {
+  return Math.min(RETRY_CAP_MS[cause], pollMs * 2 ** Math.max(0, streak - 1));
+}
+
 // What a queued path needs reconciling against:
 //   { remote }      — a poller event hint (the remote version, or undefined=deleted)
 //   { local }       — a watcher event (remote derived from the index at process time)
@@ -135,11 +152,21 @@ export interface EngineOptions {
 
 export interface Engine {
   bootstrap(): Promise<void>;
-  /** Run one poll cycle; returns whether the page was full (more to drain). */
-  pollOnce(): Promise<{ applied: number; head: number; full: boolean }>;
+  /** Run one poll cycle; returns whether the page was full (more to drain) and
+   * how many paths it couldn't apply. */
+  pollOnce(): Promise<PollResult>;
   start(): Promise<void>;
   stop(): Promise<void>;
+  /** End a retry wait now, so the next poll runs at once. */
+  wake(): void;
   degraded(): boolean;
+}
+
+export interface PollResult {
+  applied: number;
+  head: number;
+  full: boolean;
+  failed: number;
 }
 
 export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}): Engine {
@@ -157,6 +184,19 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   const oversizeWarned = new Set<string>();
   // Likewise new files the server refused, so they aren't re-offered every pass.
   const refusedCreates = new Map<string, string>();
+  // Paths that failed to apply, with the reason last logged. A path that keeps
+  // failing is retried on every pass; logging each attempt once filled
+  // daemon.log to a gigabyte in a few days. Logged when a failure first
+  // appears, when its reason changes, and when the path syncs again.
+  const failing = new Map<string, string>();
+  function noteFailure(path: string, reason: string): void {
+    if (failing.get(path) === reason) return;
+    failing.set(path, reason);
+    log(`⚠ ${path} — ${reason} (will retry)`);
+  }
+  function noteSuccess(path: string): void {
+    if (failing.delete(path)) log(`${path} — synced again`);
+  }
 
   const pending = new Map<string, Hint>();
   let watcher: Watcher | undefined;
@@ -167,7 +207,8 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   // afterwards and bring up a watcher and poll loop nobody holds a handle to.
   let stopped = false;
   let reconcileTimer: ReturnType<typeof setInterval> | undefined;
-  let wake: (() => void) | undefined; // resolves the poll-loop sleep early on stop
+  let endSleep: (() => void) | undefined; // ends the poll loop's current wait early
+  let woken = false; // wake() arrived while no wait was under way
 
   // Root-liveness state (R12). While the root's marker file is absent/unreadable
   // the engine suppresses ALL mutation — no delete propagation (the whole point:
@@ -306,10 +347,13 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
           await reconcilePath(ctx, path, remote);
         }
         indexDirty = true;
+        // A `local` hint knows nothing of the remote side, so for a path whose
+        // download failed it is a no-op, not a success; a full pass clears it.
+        if (!("local" in hint)) noteSuccess(path);
       } catch (e) {
         failures += 1;
         if (e instanceof AuthError) authFailure ??= e;
-        log(`reconcile ${path} failed: ${errMsg(e)}`);
+        noteFailure(path, errMsg(e));
       }
     };
 
@@ -382,7 +426,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   // and baselined either way. Logged rather than raised as a folder error: a
   // handful of flaky transfers is a transient condition the retry loop owns.
   function logFailures(s: SyncSummary): void {
-    for (const f of s.failed) log(`⚠ ${f.path} — ${f.reason} (will retry)`);
+    if (s.rootLost) return; // nothing was attempted
+    const failed = new Set(s.failed.map((f) => f.path));
+    for (const path of failing.keys()) if (!failed.has(path)) noteSuccess(path);
+    for (const f of s.failed) noteFailure(f.path, f.reason);
   }
 
   // The full pass, shared by bootstrap / the periodic safety net / an access
@@ -421,12 +468,12 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     }
   }
 
-  async function pollOnce(): Promise<{ applied: number; head: number; full: boolean }> {
+  async function pollOnce(): Promise<PollResult> {
     return exclusive(async () => {
       // Root-liveness gate for the poll path (R12): while lost, skip the whole
       // cycle — no network, no apply (a pull would writeAtomic into a dead root).
       // The next cycle re-checks the marker and re-attaches when it reappears.
-      if (!ensureAlive()) return { applied: 0, head: 0, full: false };
+      if (!ensureAlive()) return { applied: 0, head: 0, full: false, failed: 0 };
       try {
         return await pollBody();
       } catch (e) {
@@ -487,10 +534,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     log("watching the folder again");
   }
 
-  async function pollBody(): Promise<{ applied: number; head: number; full: boolean }> {
+  async function pollBody(): Promise<PollResult> {
     if (rewatch) {
       await rewatchIfNeeded();
-      if (stopped) return { applied: 0, head: 0, full: false };
+      if (stopped) return { applied: 0, head: 0, full: false, failed: 0 };
     }
     if (recovered) {
       // Marker reappeared: catch up on changes made while we were lost, on
@@ -532,7 +579,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // The root went away while this window was in flight: the drain applied
     // nothing, so the cursor must not pass it — and saving it would recreate
     // `.treehouse/` under the vacated path. The catch-up on return covers it.
-    if (liveness !== "alive") return { applied: 0, head, full: false };
+    if (liveness !== "alive") return { applied: 0, head, full: false, failed: 0 };
     if (regainedAccess) {
       // Pull the now-visible files. runSync re-lists the whole workspace, so it
       // picks up everything the access grant exposed regardless of subtree size.
@@ -562,7 +609,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // Caught up (no more to drain) → settle to idle. When `full`, more pages
     // remain — stay in whatever transferring state the drain reported.
     if (!full) report({ state: "synced" });
-    return { applied, head, full };
+    return { applied, head, full, failed: failures };
   }
 
   async function periodicReconcile(): Promise<void> {
@@ -588,25 +635,49 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   }
 
   async function pollLoop(): Promise<void> {
+    let streak = 0; // polls in a row that failed or left paths unapplied
+    let pollError: string | undefined; // last poll error logged
     while (running) {
+      let wait = pollMs;
       try {
-        const { full } = await pollOnce();
-        if (full) continue; // page was full — drain the backlog immediately
+        const { full, failed } = await pollOnce();
+        if (pollError !== undefined) log("poll working again");
+        pollError = undefined;
+        if (failed > 0) {
+          wait = retryDelay(++streak, pollMs, "paths");
+        } else {
+          streak = 0;
+          if (full) continue; // page was full — drain the backlog immediately
+        }
       } catch (e) {
-        log(`poll error: ${errMsg(e)}`);
+        const msg = errMsg(e);
+        wait = retryDelay(++streak, pollMs, e instanceof AuthError ? "auth" : "network");
+        if (msg !== pollError) log(`poll error: ${msg} — retrying with backoff`);
+        pollError = msg;
       }
-      await sleep(pollMs);
+      await sleep(wait);
     }
   }
 
   function sleep(ms: number): Promise<void> {
+    if (woken) {
+      woken = false;
+      return Promise.resolve();
+    }
     return new Promise((resolve) => {
-      const t = setTimeout(resolve, ms);
-      wake = () => {
+      const t = setTimeout(done, ms);
+      function done(): void {
         clearTimeout(t);
+        endSleep = undefined;
         resolve();
-      };
+      }
+      endSleep = done;
     });
+  }
+
+  function wake(): void {
+    if (endSleep) endSleep();
+    else woken = true; // mid-poll: skip the wait that follows it
   }
 
   async function start(): Promise<void> {
@@ -643,7 +714,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   async function stop(): Promise<void> {
     stopped = true;
     running = false;
-    wake?.();
+    wake();
     if (reconcileTimer) clearInterval(reconcileTimer);
     await watcher?.close();
     await chain; // let the in-flight exclusive turn finish
@@ -654,6 +725,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     pollOnce,
     start,
     stop,
+    wake,
     degraded: () => watcher?.degraded() ?? false,
   };
 }

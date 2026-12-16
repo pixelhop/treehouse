@@ -24,6 +24,7 @@ import {
   createEngine,
   type EngineState,
   type Hint,
+  retryDelay,
   shouldSkipChange,
 } from "../src/engine";
 import { loadIndex } from "../src/index-store";
@@ -111,8 +112,15 @@ class FakeServer {
   // feed — the path a revoked key hits mid-drain, after `changes()` has already
   // succeeded for the window.
   failTransfersWith?: Error;
+  /** Paths whose download fails every time, and how often each was tried. */
+  failGetAlways = new Set<string>();
+  getAttempts = new Map<string, number>();
   get(path: string) {
+    this.getAttempts.set(path, (this.getAttempts.get(path) ?? 0) + 1);
     if (this.failTransfersWith) return Promise.reject(this.failTransfersWith);
+    if (this.failGetAlways.has(path)) {
+      return Promise.reject(new Error(`get ${path} failed: 500`));
+    }
     if (this.failGet.has(path)) {
       this.failGet.delete(path);
       return Promise.reject(new Error(`injected get failure for ${path}`));
@@ -1257,5 +1265,85 @@ describe("replacing the watcher after the folder returns", () => {
     const replaced = await until(() => watchers.length === 2, 2_000);
     await engine.stop();
     expect(replaced).toBe(true);
+  });
+});
+// A folder that keeps failing used to be retried every poll interval (2 s) for
+// ever, logging every attempt: with a revoked key the daemon called the API with
+// it every 2 s, and 40 files whose download kept failing grew daemon.log to a
+// gigabyte in two and a half days.
+describe("retrying failures", () => {
+  it("doubles the wait from the poll interval up to a cap per cause", () => {
+    expect([1, 2, 3, 4, 5, 6].map((n) => retryDelay(n, 2000, "network"))).toEqual([
+      2000, 4000, 8000, 16_000, 30_000, 30_000,
+    ]);
+    expect(retryDelay(3, 2000, "paths")).toBe(8000);
+    expect(retryDelay(4, 2000, "paths")).toBe(10_000);
+    expect(retryDelay(8, 2000, "auth")).toBe(256_000);
+    expect(retryDelay(9, 2000, "auth")).toBe(300_000);
+    expect(retryDelay(100, 2000, "auth")).toBe(300_000);
+  });
+
+  it("backs off a failing feed, logs it once, and recovers when woken", async () => {
+    const server = new FakeServer();
+    const root = tmp();
+    const logs: string[] = [];
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 5,
+      reconcileIntervalMs: 1_000_000,
+      log: (m) => logs.push(m),
+    });
+    await engine.bootstrap();
+    server.failChangesWith = new AuthError("changes failed: 401", 401);
+    await engine.start();
+    const before = server.pollCount;
+    await new Promise((r) => setTimeout(r, 500));
+    const polls = server.pollCount - before;
+
+    // At a steady 5 ms this would be ~100 polls; doubling makes it a handful.
+    expect(polls).toBeLessThan(12);
+    expect(logs.filter((l) => l.startsWith("poll error"))).toHaveLength(1);
+
+    // Signed in again (or any reload): the wait ends at once.
+    server.failChangesWith = undefined;
+    engine.wake();
+    expect(await until(() => logs.includes("poll working again"), 1_000)).toBe(true);
+    await engine.stop();
+  });
+
+  it("files that keep failing back off without holding up the rest", async () => {
+    const server = new FakeServer();
+    const root = tmp();
+    const logs: string[] = [];
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 5,
+      reconcileIntervalMs: 1_000_000,
+      log: (m) => logs.push(m),
+    });
+    await engine.start();
+    // A remote file the poll can't download: its window is refetched until it applies.
+    server.failGetAlways.add("bad.md");
+    server.seed("bad.md", "B");
+    await new Promise((r) => setTimeout(r, 500));
+
+    expect(server.getAttempts.get("bad.md") ?? 0).toBeLessThan(12);
+    expect(logs.filter((l) => l.includes("bad.md"))).toHaveLength(1);
+
+    // Other remote changes still arrive while it fails.
+    server.seed("good.md", "G");
+    expect(await until(() => existsSync(join(root, "good.md")), 2_000)).toBe(true);
+
+    // And when it stops failing, that is said once.
+    server.failGetAlways.clear();
+    engine.wake();
+    expect(await until(() => existsSync(join(root, "bad.md")), 2_000)).toBe(true);
+    await engine.stop();
+    expect(logs.filter((l) => l.includes("bad.md"))).toEqual([
+      "⚠ bad.md — get bad.md failed: 500 (will retry)",
+      "bad.md — synced again",
+    ]);
   });
 });

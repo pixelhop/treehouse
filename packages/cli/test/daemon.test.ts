@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -95,5 +95,21 @@ describe("daemon reload", () => {
     removeLink(gone);
     await sendIpc({ cmd: "reload" });
     expect(await roots()).toEqual([kept]);
+  });
+
+  // What the app shows for a folder macOS hasn't let the daemon into.
+  it("reports a folder it may not read as not allowed", { timeout: 20_000 }, async () => {
+    const root = folder("private");
+    saveLinks([{ root, workspaceId: "ws" }]);
+    chmodSync(join(root, ".treehouse"), 0o000);
+    try {
+      await startDaemon();
+      const res = (await sendIpc({ cmd: "status" })) as { dirs: DirStatus[] };
+      expect(res.dirs).toHaveLength(1);
+      expect(res.dirs[0]?.state).toBe("error");
+      expect(res.dirs[0]?.error).toMatch(/^Treehouse isn't allowed to read this folder\./);
+    } finally {
+      chmodSync(join(root, ".treehouse"), 0o755);
+    }
   });
 });
