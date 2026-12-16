@@ -8,20 +8,41 @@ import type { DirNotice, DirStatus } from "cli/src/daemon";
 // unknown `state` from a newer daemon (degrades to the error rendering), matching
 // the cli's own forward-compatibility rule.
 
-export type AggregateState = "synced" | "transferring" | "error" | "auth-lost" | "paused" | "idle";
+export type AggregateState =
+  | "synced"
+  | "transferring"
+  | "error"
+  | "auth-lost"
+  | "paused"
+  | "stopped"
+  | "idle";
+
+/**
+ * The state the menu shows for a folder. With the daemon down, `dir` is only the
+ * last state the folder recorded, which can say "synced" for a folder nothing
+ * has looked at since. A pause and a lost sign-in stay true without a daemon,
+ * so they are kept; anything else is shown as sync not running.
+ */
+function shownState(dir: DirStatus, running: boolean): DirStatus["state"] | "stopped" {
+  if (running || dir.state === "paused" || dir.state === "auth-lost") return dir.state;
+  return "stopped";
+}
 
 /**
  * The single state the tray icon reflects across all folders. Priority is
- * attention-first: an auth-loss or error outranks in-progress transfer, which
- * outranks steady states — so a problem is never hidden behind a green icon.
+ * attention-first: an auth-loss or error outranks sync not running, which
+ * outranks in-progress transfer, which outranks steady states — so a problem is
+ * never hidden behind a green icon. `running` is whether the daemon answered.
  */
-export function aggregateState(dirs: DirStatus[]): AggregateState {
+export function aggregateState(dirs: DirStatus[], running = true): AggregateState {
   if (dirs.length === 0) return "idle";
-  if (dirs.some((d) => d.state === "auth-lost")) return "auth-lost";
-  if (dirs.some((d) => d.state === "error")) return "error";
-  if (dirs.some((d) => d.state === "transferring" || d.state === "syncing")) return "transferring";
-  if (dirs.every((d) => d.state === "paused")) return "paused";
-  if (dirs.some((d) => d.state === "synced")) return "synced";
+  const states = dirs.map((d) => shownState(d, running));
+  if (states.includes("auth-lost")) return "auth-lost";
+  if (states.includes("error")) return "error";
+  if (states.includes("stopped")) return "stopped";
+  if (states.some((s) => s === "transferring" || s === "syncing")) return "transferring";
+  if (states.every((s) => s === "paused")) return "paused";
+  if (states.includes("synced")) return "synced";
   return "idle";
 }
 
@@ -38,6 +59,8 @@ export function trayTooltip(state: AggregateState): string {
       return "Treehouse — sign in needed";
     case "paused":
       return "Treehouse — paused";
+    case "stopped":
+      return "Treehouse — sync isn't running";
     default:
       return "Treehouse";
   }
@@ -55,6 +78,7 @@ export function trayIconKind(state: AggregateState): "ok" | "sync" | "warn" | "i
       return "sync";
     case "error":
     case "auth-lost":
+    case "stopped":
       return "warn";
     default:
       return "idle";
@@ -79,9 +103,13 @@ export function trayGlyph(kind: ReturnType<typeof trayIconKind>): string {
   }
 }
 
-/** A human-readable per-folder status line, including the error reason. */
-export function humanState(dir: DirStatus): string {
-  switch (dir.state) {
+/**
+ * A folder's state in a few words, for its menu title. Never the error's
+ * reason: a menu title is one line, and a long reason made the whole menu as
+ * wide as the screen. The reason is in the folder's submenu (`reasonLines`).
+ */
+export function humanState(dir: DirStatus, running = true): string {
+  switch (shownState(dir, running)) {
     case "synced":
       return "Up to date";
     case "transferring":
@@ -92,16 +120,40 @@ export function humanState(dir: DirStatus): string {
       return "Paused";
     case "auth-lost":
       return "Sign in needed";
-    case "error":
-      return dir.error ? `Error — ${dir.error}` : "Error";
+    case "stopped":
+      return "Sync isn't running";
     default:
-      return dir.error ? `Error — ${dir.error}` : "Error";
+      // `error`, and any state a newer daemon reports that this build doesn't know.
+      return "Error";
   }
 }
 
 /** The menu title for a folder: its basename + its state. */
-export function folderTitle(dir: DirStatus): string {
-  return `${basename(dir.root)} — ${humanState(dir)}`;
+export function folderTitle(dir: DirStatus, running = true): string {
+  return `${basename(dir.root)} — ${humanState(dir, running)}`;
+}
+
+/** Past this many characters a menu line is cut at a word. */
+const MENU_LINE = 70;
+
+/**
+ * Why a folder can't sync, as menu lines: one per sentence, each cut at a word
+ * when it is too long for a menu. Empty when there is no reason to show, which
+ * includes a daemon that isn't running: the reason it last recorded may no
+ * longer be true.
+ */
+export function reasonLines(dir: DirStatus, running = true, width = MENU_LINE): string[] {
+  if (!running || !dir.error) return [];
+  return dir.error
+    .trim()
+    .split(/(?<=[.!?])\s+/)
+    .flatMap((sentence) => wrapWords(sentence, width));
+}
+
+/** `text` in lines of at most `width` characters, cut between words. A word
+ * longer than that has a line of its own. */
+function wrapWords(text: string, width: number): string[] {
+  return text.match(new RegExp(`\\S(?:.{0,${width - 1}}(?=\\s|$)|\\S*)`, "g")) ?? [];
 }
 
 // How long a refused change stays on the menu. Long enough to be seen by someone
@@ -154,6 +206,8 @@ export interface FolderAction {
 export interface FolderMenu {
   /** Non-interactive line showing where the folder actually lives (R8). */
   path: string;
+  /** Why the folder can't sync, when it can't: informational lines. */
+  reason: string[];
   /** Refused local changes, informational: a headline, then the latest few. */
   notices: string[];
   actions: FolderAction[];
@@ -178,7 +232,11 @@ export function displayPath(path: string, home: string = homedir()): string {
  * its own explanation if the move can't be made safely — hiding the item would
  * only replace that explanation with silence.
  */
-export function folderMenu(dir: DirStatus, home?: string, now = Date.now()): FolderMenu {
+export function folderMenu(
+  dir: DirStatus,
+  opts: { home?: string; now?: number; running?: boolean } = {},
+): FolderMenu {
+  const { home, now = Date.now(), running = true } = opts;
   const stateAction: FolderAction =
     dir.state === "auth-lost"
       ? { id: "reauthenticate", label: "Re-authenticate…" }
@@ -188,6 +246,7 @@ export function folderMenu(dir: DirStatus, home?: string, now = Date.now()): Fol
 
   return {
     path: displayPath(dir.root, home),
+    reason: reasonLines(dir, running),
     notices: [
       ...(noticeHeadline(dir, now) ? [noticeHeadline(dir, now) as string] : []),
       ...recentNotices(dir, now).slice(0, NOTICES_SHOWN).map(noticeLine),

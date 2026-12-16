@@ -1,10 +1,11 @@
 import { stableDaemonPath } from "cli/src/paths";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   acceptsDaemonSignature,
   type DaemonOps,
   decideDaemonManagement,
   parseTeamId,
+  realDaemonOps,
   reconcileDaemon,
   startDaemonOwnershipMonitor,
 } from "../src/daemon";
@@ -191,13 +192,40 @@ describe("reconcileDaemon (orchestration with fakes)", () => {
       installBinaryAtStablePath: () => {
         throw new Error("ENOSPC");
       },
-      log: (m) => logs.push(m),
+      log: (m, level) => logs.push(`${level ?? "info"}: ${m}`),
     });
     // Must resolve (not reject) with a no-op decision so the fire-and-forget monitor
     // never produces a recurring unhandled rejection.
     const d = await reconcileDaemon("ABCDE12345", ops);
     expect(d).toMatchObject({ installBinary: false, restart: false });
-    expect(logs.some((m) => /reconcile failed/i.test(m))).toBe(true);
+    expect(logs.some((m) => /^error: .*reconcile failed/i.test(m))).toBe(true);
+  });
+
+  // app.log marks every console.error line [error]. A healthy daemon, checked
+  // every five minutes, used to fill it with errors nobody needed to look at.
+  it("logs a healthy daemon as routine, not as an error", async () => {
+    const logs: string[] = [];
+    const ops = fakeOps({
+      readBinaryVersion: () => "1.3.0",
+      log: (m, level) => logs.push(`${level ?? "info"}: ${m}`),
+    });
+    await reconcileDaemon("ABCDE12345", ops);
+    expect(logs).toEqual(["info: daemon healthy at the stable path"]);
+  });
+
+  it("writes routine lines to console.log and failures to console.error", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      realDaemonOps.log("daemon healthy at the stable path");
+      realDaemonOps.log("daemon reconcile failed: EACCES", "error");
+      expect(log).toHaveBeenCalledWith("[daemon-ownership] daemon healthy at the stable path");
+      expect(error).toHaveBeenCalledWith("[daemon-ownership] daemon reconcile failed: EACCES");
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+    }
   });
 
   it("the monitor's tick swallows a rejecting reconcile (no unhandled rejection)", async () => {
@@ -206,14 +234,14 @@ describe("reconcileDaemon (orchestration with fakes)", () => {
       readRunningProtocol: async () => {
         throw new Error("ipc boom");
       },
-      log: (m) => logs.push(m),
+      log: (m, level) => logs.push(`${level ?? "info"}: ${m}`),
     });
     // reconcileDaemon awaits readRunningProtocol OUTSIDE its try/catch, so this
     // rejects — the monitor's .catch must absorb it.
     const stop = startDaemonOwnershipMonitor(60_000, "ABCDE12345", ops);
     await new Promise((r) => setTimeout(r, 10));
     stop();
-    expect(logs.some((m) => /tick failed/i.test(m))).toBe(true);
+    expect(logs.some((m) => /^error: .*tick failed/i.test(m))).toBe(true);
   });
 });
 
