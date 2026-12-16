@@ -396,7 +396,11 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     if (indexDirty && kept && stillMine()) saveIndex(root, index, cfg.workspaceId);
     indexDirty = false;
     logSummary(ctx.summary);
-    if (!kept) folderOk(); // say why, if the folder is gone
+    if (!kept) {
+      folderOk(); // say why, if the folder is gone
+      // It may be back already. What was queued is lost either way, so catch up.
+      syncedDir = undefined;
+    }
     // A typed auth failure is terminal, so it must not be papered over by the
     // `synced` report below. Report it here (covering the watcher drain, which
     // has no poll-loop wrapper) and rethrow so the poll path leaves the cursor
@@ -521,8 +525,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   // stop) — then nothing is marked in step, and the next poll tries again.
   // Like a poll, a later pass leaves the cursor where it was if a path failed,
   // so the poll replays that window and retries it rather than leave it for
-  // the next pass; the first one always moves it, rather than replay the
-  // whole feed for one failing file.
+  // the next pass. Not past one page, though: the poll never gets beyond the
+  // page a failing file is on, so staying there would leave every later change
+  // to the next pass for as long as that file fails. The first sync always
+  // moves it, rather than replay the whole feed for one failing file.
   async function fullPass(first = false): Promise<SyncSummary | undefined> {
     const dir = dirIdentity(root);
     if (!(await watching(dir))) return undefined;
@@ -530,7 +536,8 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     const summary = await fullSync();
     if (summary.rootLost || stopped || dirIdentity(root) !== dir) return undefined;
     syncedDir = dir;
-    if (first || summary.failed.length === 0) cursor = Math.max(cursor, headBefore);
+    const replay = !first && summary.failed.length > 0 && headBefore - cursor < PAGE_LIMIT;
+    if (!replay) cursor = Math.max(cursor, headBefore);
     saveCursor(root, cursor);
     return summary;
   }

@@ -1698,4 +1698,54 @@ describe("is this still my folder", () => {
     await engine.stop();
     expect(uploaded).toBe(true);
   });
+
+  it("catches up after a move undone before the drain it interrupted ended", async () => {
+    const root = tmp();
+    const away = `${root}-away`;
+    let move = true;
+    class Moving extends FakeServer {
+      override async get(path: string) {
+        // The folder goes while a.md downloads, and is back before b.md is done.
+        if (move && path === "a.md") {
+          await new Promise((r) => setTimeout(r, 5)); // b.md has started too
+          renameSync(root, away);
+        }
+        if (move && path === "b.md") {
+          await new Promise((r) => setTimeout(r, 40));
+          renameSync(away, root);
+          move = false;
+        }
+        return super.get(path);
+      }
+    }
+    const server = new Moving();
+    const engine = createEngine(root, cfg, { api: server.asApi() });
+    await engine.bootstrap();
+    server.seed("a.md", "A");
+    server.seed("b.md", "B");
+    await engine.pollOnce();
+    expect(existsSync(join(root, "a.md"))).toBe(false); // the move interrupted it
+    await engine.pollOnce();
+    expect(existsSync(join(root, "a.md"))).toBe(true);
+    expect(existsSync(join(root, "b.md"))).toBe(true);
+    await engine.stop();
+  });
+
+  it("a file that never downloads doesn't hold back later changes past its page", async () => {
+    const server = new FakeServer();
+    const root = tmp();
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: idleWatchFactory,
+      pollIntervalMs: 5,
+      reconcileIntervalMs: 100,
+    });
+    await engine.start();
+    server.failGetAlways.add("bad.md");
+    server.seed("bad.md", "B");
+    for (let v = 1; v <= 600; v++) server.seed("busy.md", `v${v}`, v); // more than one page
+    // The next full pass fetches what it can and moves on from that page.
+    expect(await until(() => (loadCursor(root) ?? 0) >= 601, 2_000)).toBe(true);
+    await engine.stop();
+  });
 });
