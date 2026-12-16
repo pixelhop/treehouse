@@ -39,6 +39,7 @@ import {
   type OnboardingEffects,
 } from "./machine";
 import { type Flow, showFolderSuggestion, showSetup, stopOnClose, waitForAnswer } from "./screen";
+import { makeForPicker } from "./suggested-folder";
 import { rememberTrustedOrigin } from "./state";
 
 // The REAL Electron/fs/HTTP wiring behind the onboarding machine's effects. Kept
@@ -119,29 +120,45 @@ async function revokeKey(apiOrigin: string, keyId: string): Promise<void> {
   }
 }
 
+interface PickOptions {
+  workspaceName: string;
+  parent: BrowserWindow | null;
+  isReclaimable: (p: string) => boolean;
+}
+
 /**
- * Native folder picker, defaulted to the suggested path. Returns the chosen path,
- * or null when the user keeps the default (cancel) — cancelling the picker must
- * fall back to the sensible default, never wedge or abandon onboarding.
+ * Native folder picker, open on the suggested folder. Returns the folder the
+ * person chose instead, or null to use the suggestion. Cancelling throws
+ * `FolderPickCancelledError` and leaves no folder behind.
  *
  * A chosen folder that already holds files is refused and re-asked: bootstrap sync
  * pushes everything local, so adopting a populated folder would upload unrelated
  * personal documents into a shared workspace.
  */
-async function pickFolder(
+async function pickFolderOnSuggestion(
   suggested: string,
-  opts: {
-    workspaceName: string;
-    parent: BrowserWindow | null;
-    isReclaimable: (p: string) => boolean;
-  },
+  opts: PickOptions,
 ): Promise<string | null> {
+  // Made now so the panel opens on it, and taken away again unless it's used.
+  const undo = makeForPicker(suggested);
+  let usingSuggestion = false;
+  try {
+    const picked = await pickFolder(suggested, opts);
+    usingSuggestion = picked === null;
+    return picked;
+  } finally {
+    if (!usingSuggestion) undo();
+  }
+}
+
+/** The picker, asked again while the folder chosen isn't one Treehouse may use. */
+async function pickFolder(suggested: string, opts: PickOptions): Promise<string | null> {
   for (;;) {
     const options: Electron.OpenDialogOptions = {
       title: `Choose where “${opts.workspaceName}” lives`,
       // macOS shows `message` at the top of the panel — the one place that can
       // say WHICH workspace this is for. The title alone is invisible on a sheet.
-      message: `Choose where “${opts.workspaceName}” syncs on this Mac. Treehouse suggests the folder that's selected.`,
+      message: `Choose where “${opts.workspaceName}” syncs on this Mac. Treehouse suggests “${basename(suggested)}”, the folder that's open.`,
       defaultPath: suggested,
       buttonLabel: "Sync here",
       properties: ["openDirectory", "createDirectory"],
@@ -309,7 +326,7 @@ async function chooseFolder(
 ): Promise<FolderPlan | null> {
   const suggested = planFolder(name, probes);
   const parent = showPickerBackdrop(flow, ctx, suggested);
-  const override = await pickFolder(suggested.root, {
+  const override = await pickFolderOnSuggestion(suggested.root, {
     workspaceName: name,
     parent,
     isReclaimable: probes.isReclaimable,
