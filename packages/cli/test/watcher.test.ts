@@ -97,6 +97,14 @@ describe("startWatcher", () => {
     expect(h.latest().closed).toBe(true);
   });
 
+  it("closed while degrading, it starts no polling watcher afterwards", async () => {
+    const h = harness();
+    h.latest().emit("error", Object.assign(new Error("inotify"), { code: "ENOSPC" }));
+    await h.watcher.close();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.created.every((c) => c.fake.closed)).toBe(true);
+  });
+
   it("ignore predicate matches .treehouse + editor temp files, not normal paths", () => {
     expect(ignored(".treehouse/cursor.json")).toBe(true);
     expect(ignored(".DS_Store")).toBe(true);

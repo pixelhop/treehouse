@@ -48,6 +48,7 @@ export function isWatchLimitError(err: unknown): boolean {
 export function startWatcher(opts: WatcherOptions): Watcher {
   const { root, onEvent, onDegrade } = opts;
   let degraded = false;
+  let closed = false;
   let current: FSWatcher;
 
   const toRel = (abs: string): string => relative(root, abs).split(sep).join("/");
@@ -84,7 +85,7 @@ export function startWatcher(opts: WatcherOptions): Watcher {
       onDegrade?.((err as NodeJS.ErrnoException).code ?? "watch-limit");
       // Re-create in polling mode; inotify watch counts no longer apply.
       void current.close().then(() => {
-        current = wire(make(root, options(true)));
+        if (!closed) current = wire(make(root, options(true)));
       });
     });
     return w;
@@ -96,6 +97,7 @@ export function startWatcher(opts: WatcherOptions): Watcher {
     ready,
     degraded: () => degraded,
     close: () => {
+      closed = true; // and no polling fallback may start after this
       // A watcher closed before its initial scan finished never emits `ready`;
       // nobody should be left waiting for it.
       resolveReady();
