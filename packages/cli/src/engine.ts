@@ -366,7 +366,6 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
       stillMine,
     };
     let failures = 0;
-    let lost = false; // the folder stopped being this one part-way
     // A revoked key surfaces on the transfer path too (get/put/delete), not only
     // on `changes()`. Left as a plain per-path failure it would be logged and
     // then buried under this drain's closing `synced` report — the daemon would
@@ -374,7 +373,8 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // drain (so successful paths still flush), then report + rethrow below.
     let authFailure: AuthError | undefined;
 
-    const reconcileOne = async (path: string, hint: Hint): Promise<void> => {
+    // False when the folder stopped being this one during the path.
+    const reconcileOne = async (path: string, hint: Hint): Promise<boolean> => {
       try {
         await applyHint(ctx, path, hint);
         indexDirty = true;
@@ -382,45 +382,21 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         // download failed it is a no-op, not a success; a full pass clears it.
         if (!("local" in hint)) noteSuccess(path);
       } catch (e) {
-        if (e instanceof FolderChangedError) {
-          lost = true;
-          return;
-        }
+        if (e instanceof FolderChangedError) return false;
         failures += 1;
         if (e instanceof AuthError) authFailure ??= e;
         noteFailure(path, errMsg(e));
       }
+      return true;
     };
 
-    // Apply paths in bounded-parallel batches so a bulk change (deleting a
-    // folder with hundreds of children, an unzip, a big pull) doesn't become a
-    // long line of one-at-a-time round trips. Paths are independent (distinct
-    // index keys); the whole drain runs inside one `exclusive` turn and the
-    // index is persisted once below, so the single-writer invariant holds. Paths
-    // enqueued mid-drain (e.g. the watcher firing) are picked up by the loop.
-    while (pending.size > 0 && !stopped) {
-      // Checked again before every batch, not just once: renamed while the
-      // first batch uploads, the next one would see its files as deleted.
-      if (lost || !stillMine()) {
-        lost = true;
-        pending.clear();
-        break;
-      }
-      const batch: Array<[string, Hint]> = [];
-      for (const path of pending.keys()) {
-        batch.push([path, pending.get(path) as Hint]);
-        if (batch.length >= CONCURRENCY) break;
-      }
-      for (const [path] of batch) pending.delete(path);
-      await Promise.all(batch.map(([path, hint]) => reconcileOne(path, hint)));
-    }
-
+    const kept = await applyInBatches(reconcileOne);
     // Never written into a folder that has gone (it would recreate `.treehouse/`
     // at the vacated path) or into another one; the catch-up reloads it.
-    if (indexDirty && !lost && stillMine()) saveIndex(root, index, cfg.workspaceId);
+    if (indexDirty && kept && stillMine()) saveIndex(root, index, cfg.workspaceId);
     indexDirty = false;
     logSummary(ctx.summary);
-    if (lost) folderOk(); // say why, if the folder is gone
+    if (!kept) folderOk(); // say why, if the folder is gone
     // A typed auth failure is terminal, so it must not be papered over by the
     // `synced` report below. Report it here (covering the watcher drain, which
     // has no poll-loop wrapper) and rethrow so the poll path leaves the cursor
@@ -437,6 +413,40 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // poller's own error reporting owns the transient unhappy paths).
     report({ state: "synced" });
     return failures;
+  }
+
+  // Apply the queue in bounded-parallel batches so a bulk change (deleting a
+  // folder with hundreds of children, an unzip, a big pull) doesn't become a
+  // long line of one-at-a-time round trips. Paths are independent (distinct
+  // index keys); the whole drain runs inside one `exclusive` turn and the index
+  // is persisted once after, so the single-writer invariant holds. Paths
+  // enqueued mid-drain (e.g. the watcher firing) are picked up by the loop.
+  // The folder is checked before every batch, not just once: renamed while the
+  // first batch uploads, the next one would see its files as deleted. Returns
+  // false, with the rest of the queue dropped, if it stopped being this one.
+  async function applyInBatches(
+    apply: (path: string, hint: Hint) => Promise<boolean>,
+  ): Promise<boolean> {
+    while (pending.size > 0 && !stopped) {
+      const kept =
+        stillMine() &&
+        !(await Promise.all(takeBatch().map(([p, h]) => apply(p, h)))).includes(false);
+      if (!kept) {
+        pending.clear();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function takeBatch(): Array<[string, Hint]> {
+    const batch: Array<[string, Hint]> = [];
+    for (const entry of pending) {
+      batch.push(entry);
+      if (batch.length >= CONCURRENCY) break;
+    }
+    for (const [path] of batch) pending.delete(path);
+    return batch;
   }
 
   function logSummary(s: SyncSummary): void {
@@ -515,14 +525,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   // whole feed for one failing file.
   async function fullPass(first = false): Promise<SyncSummary | undefined> {
     const dir = dirIdentity(root);
-    if (watcher && watchedDir !== dir) {
-      await watcher.close();
-      if (stopped) return undefined;
-      watcher = watch();
-      await watcher.ready; // close() releases this, so a stop() here can't hang
-      if (stopped) return undefined;
-      log("watching the folder again");
-    }
+    if (!(await watching(dir))) return undefined;
     const headBefore = (await api.changes(0, 0)).head;
     const summary = await fullSync();
     if (summary.rootLost || stopped || dirIdentity(root) !== dir) return undefined;
@@ -530,6 +533,18 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     if (first || summary.failed.length === 0) cursor = Math.max(cursor, headBefore);
     saveCursor(root, cursor);
     return summary;
+  }
+
+  /** Make sure the watcher reports on `dir`; false if stopped meanwhile. */
+  async function watching(dir: string | undefined): Promise<boolean> {
+    if (!watcher || watchedDir === dir) return true;
+    await watcher.close();
+    if (stopped) return false;
+    watcher = watch();
+    await watcher.ready; // close() releases this, so a stop() here can't hang
+    if (stopped) return false;
+    log("watching the folder again");
+    return true;
   }
 
   async function bootstrap(): Promise<void> {
