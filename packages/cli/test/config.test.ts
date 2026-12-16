@@ -97,6 +97,19 @@ describe("loadConfig", () => {
     }
   });
 
+  // The message reaches status, the app's menu and the log: it must carry
+  // nothing of the file, whose damaged text can include the key.
+  it("says nothing of a damaged file's content", () => {
+    const root = folder(FILE);
+    writeFileSync(join(root, ".treehouse", "config.json"), '{"apiKey": sk-secret-123}');
+    expect(() => loadConfig(root)).toThrow(/config\.json can't be read/);
+    try {
+      loadConfig(root);
+    } catch (e) {
+      expect((e as Error).message).not.toContain("sk-secret");
+    }
+  });
+
   it("still works from env vars alone when the file can't be read", () => {
     process.env.TREEHOUSE_API_BASE = "https://env.example.com";
     process.env.TREEHOUSE_API_KEY = "env-secret";

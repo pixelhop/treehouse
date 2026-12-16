@@ -26,8 +26,8 @@ function readProblem(e: unknown): string | undefined {
   const code = (e as NodeJS.ErrnoException).code;
   if (code === "ENOENT" || code === "ENOTDIR") return undefined;
   if (code === "EPERM" || code === "EACCES") return NOT_ALLOWED;
-  const why = e instanceof Error ? e.message : String(e);
-  return `This folder's .treehouse/config.json can't be read (${why}). Connect the folder again to repair it.`;
+  // A fixed text: the parser's message quotes the file, and so can quote the key.
+  return "This folder's .treehouse/config.json can't be read: it is damaged. Connect the folder again to repair it.";
 }
 
 /**
