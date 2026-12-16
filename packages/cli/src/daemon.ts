@@ -185,34 +185,52 @@ export async function runDaemon(): Promise<void> {
         fingerprints.delete(link.root);
       }
       await engine?.stop().catch(() => {});
-      const msg = e instanceof Error ? e.message : String(e);
-      // Classify by TYPE, exactly as the running engine does for the same
-      // failure mid-poll. An auth loss during bootstrap is still an auth loss:
-      // reported as a generic folder error it surfaces as whichever file
-      // happened to be in flight ("put <path> failed: 401") and the tray offers
-      // no way out, when the actionable state is auth-lost + "Re-authenticate…".
-      const auth = e instanceof AuthError;
-      const retryMs = auth ? AUTH_RETRY_MS : RETRY_MS;
-      if (auth) {
-        record(
-          link,
-          "auth-lost",
-          undefined,
-          "sign-in required — the workspace key was revoked or expired",
-        );
-      } else {
-        record(link, "error", undefined, msg);
-      }
-      const line = `${auth ? "auth lost" : "error"}: ${msg}`;
-      if (startErrors.get(link.root) !== line) {
-        logLine(link.root, `${line} — retrying every ${retryMs / 1000}s`);
-        startErrors.set(link.root, line);
-      }
-      setTimeout(() => {
-        // Don't resurrect a dir the user has since unlinked or paused.
-        const stillActive = loadLinks().some((l) => l.root === link.root && !l.paused);
-        if (!stopping && stillActive && !engines.has(link.root)) void startDir(link);
-      }, retryMs).unref();
+      retryStart(link, e);
+    }
+  }
+
+  // Report why a folder failed to start, and try again later.
+  function retryStart(link: Link, e: unknown): void {
+    const msg = e instanceof Error ? e.message : String(e);
+    // Classify by TYPE, exactly as the running engine does for the same
+    // failure mid-poll. An auth loss during bootstrap is still an auth loss:
+    // reported as a generic folder error it surfaces as whichever file
+    // happened to be in flight ("put <path> failed: 401") and the tray offers
+    // no way out, when the actionable state is auth-lost + "Re-authenticate…".
+    const auth = e instanceof AuthError;
+    const retryMs = auth ? AUTH_RETRY_MS : RETRY_MS;
+    if (auth) {
+      record(
+        link,
+        "auth-lost",
+        undefined,
+        "sign-in required — the workspace key was revoked or expired",
+      );
+    } else {
+      record(link, "error", undefined, msg);
+    }
+    const line = `${auth ? "auth lost" : "error"}: ${msg}`;
+    if (startErrors.get(link.root) !== line) {
+      logLine(link.root, `${line} — retrying every ${retryMs / 1000}s`);
+      startErrors.set(link.root, line);
+    }
+    setTimeout(() => {
+      // Don't resurrect a dir the user has since unlinked or paused.
+      const stillActive = loadLinks().some((l) => l.root === link.root && !l.paused);
+      if (!stopping && stillActive && !engines.has(link.root)) void startDir(link);
+    }, retryMs).unref();
+  }
+
+  // Forget every folder that is no longer linked, engine or not. A paused
+  // folder has no engine, so a move or unlink of one used to leave its old
+  // path in `status` for good: a phantom row in the app's menu per move.
+  function forgetUnlinked(links: Link[]): void {
+    const linked = new Set(links.map((l) => l.root));
+    for (const root of statuses.keys()) {
+      if (linked.has(root)) continue;
+      statuses.delete(root);
+      notices.delete(root);
+      startErrors.delete(root);
     }
   }
 
@@ -228,30 +246,15 @@ export async function runDaemon(): Promise<void> {
       // revoked key while every other client works with the new one. Reconciling
       // by root alone silently made re-auth a no-op for exactly the folders that
       // needed it.
-      if (wanted.has(root) && credentialChanged(root)) {
-        logLine(root, "credentials changed — restarting sync");
-        await engine.stop().catch(() => {});
-        engines.delete(root);
-        fingerprints.delete(root);
-        continue;
-      }
-      if (!wanted.has(root)) {
+      const rekeyed = wanted.has(root) && credentialChanged(root);
+      if (rekeyed) logLine(root, "credentials changed — restarting sync");
+      if (rekeyed || !wanted.has(root)) {
         await engine.stop().catch(() => {});
         engines.delete(root);
         fingerprints.delete(root);
       }
     }
-    // Forget every folder that is no longer linked, engine or not. A paused
-    // folder has no engine, so a move or unlink of one used to leave its old
-    // path in `status` for good: a phantom row in the app's menu per move.
-    const linked = new Set(links.map((l) => l.root));
-    for (const root of statuses.keys()) {
-      if (!linked.has(root)) {
-        statuses.delete(root);
-        notices.delete(root);
-        startErrors.delete(root);
-      }
-    }
+    forgetUnlinked(links);
     for (const link of links) {
       if (!engines.has(link.root)) await startDir(link);
     }

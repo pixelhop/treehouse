@@ -96,6 +96,13 @@ export function shouldSkipChange(
   return c.version !== null && index[c.path]?.version === c.version;
 }
 
+/** What a change-feed event asks the engine to reconcile its path against. */
+function hintFor(c: RemoteChange): Hint {
+  if (c.op === "access_revoked") return { accessLost: true };
+  if (c.op === "delete" || c.version === null) return { remote: undefined };
+  return { remote: { version: c.version } };
+}
+
 const ACCESS_WORDS: Record<string, string> = {
   role: "you have view-only access to this workspace",
   grant: "you have view-only access to this item",
@@ -289,14 +296,9 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     pending.set(path, coalesceHint(pending.get(path), hint));
   }
 
-  // Drain the coalescing queue to empty, then persist the index once. Newly
-  // enqueued paths (e.g. from the watcher firing mid-drain) are picked up by the
-  // while-loop, so a burst collapses to one apply per path. Returns the number
-  // of paths whose reconcile threw — the poller uses this to avoid advancing the
-  // cursor past an event it failed to apply (which would otherwise skip it until
-  // the periodic reconcile).
-  async function drainPending(): Promise<number> {
-    if (pending.size === 0) return 0;
+  // Whether there is pending work it is safe to apply, dropping what isn't.
+  function drainable(): boolean {
+    if (pending.size === 0) return false;
     // Root-liveness gate for the watcher path (R12): a Finder move/rename of the
     // root fires an `unlink` per file, each queued as a `{ local: true }` hint
     // that would reconcile to a `pushDelete`. If the marker is gone, drop the
@@ -304,7 +306,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // of a drag and has no mass-delete guard of its own.
     if (!ensureAlive()) {
       pending.clear();
-      return 0;
+      return false;
     }
     // While the watcher is known to be stale, what it reported describes a
     // directory that has gone: an `unlink` for every file of a folder that was
@@ -312,8 +314,31 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // catch-up pass that follows the new watcher looks at the disk instead.
     if (rewatch) {
       for (const [path, hint] of pending) if ("local" in hint) pending.delete(path);
-      if (pending.size === 0) return 0;
     }
+    return pending.size > 0;
+  }
+
+  async function applyHint(ctx: SyncContext, path: string, hint: Hint): Promise<void> {
+    if ("accessLost" in hint) {
+      // Forced removal — bypass reconcile() so an unpushed local edit can't
+      // resurrect a node we no longer have access to.
+      await applyAction(ctx, path, { type: "accessLost" });
+      return;
+    }
+    const known = index[path];
+    const remote: RemoteState | undefined =
+      "remote" in hint ? hint.remote : known ? { version: known.version } : undefined;
+    await reconcilePath(ctx, path, remote);
+  }
+
+  // Drain the coalescing queue to empty, then persist the index once. Newly
+  // enqueued paths (e.g. from the watcher firing mid-drain) are picked up by the
+  // while-loop, so a burst collapses to one apply per path. Returns the number
+  // of paths whose reconcile threw — the poller uses this to avoid advancing the
+  // cursor past an event it failed to apply (which would otherwise skip it until
+  // the periodic reconcile).
+  async function drainPending(): Promise<number> {
+    if (!drainable()) return 0;
     report({ state: "transferring" });
     const ctx: SyncContext = {
       root,
@@ -333,19 +358,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
 
     const reconcileOne = async (path: string, hint: Hint): Promise<void> => {
       try {
-        if ("accessLost" in hint) {
-          // Forced removal — bypass reconcile() so an unpushed local edit can't
-          // resurrect a node we no longer have access to.
-          await applyAction(ctx, path, { type: "accessLost" });
-        } else {
-          const remote: RemoteState | undefined =
-            "remote" in hint
-              ? hint.remote
-              : index[path]
-                ? { version: index[path].version }
-                : undefined;
-          await reconcilePath(ctx, path, remote);
-        }
+        await applyHint(ctx, path, hint);
         indexDirty = true;
         // A `local` hint knows nothing of the remote side, so for a path whose
         // download failed it is a no-op, not a success; a full pass clears it.
@@ -534,24 +547,24 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     log("watching the folder again");
   }
 
-  async function pollBody(): Promise<PollResult> {
-    if (rewatch) {
-      await rewatchIfNeeded();
-      if (stopped) return { applied: 0, head: 0, full: false, failed: 0 };
-    }
-    if (recovered) {
-      // Marker reappeared: catch up on changes made while we were lost, on
-      // either side. The pass reads the on-disk index (which came back with the
-      // folder), so unchanged files reconcile to no-ops and are not re-uploaded.
-      // Clear the flag only AFTER a successful catch-up — if it throws (a
-      // transient network blip), the next poll must retry it, not skip it.
-      const headBefore = (await api.changes(0, 0)).head;
-      await fullSync();
-      cursor = Math.max(cursor, headBefore);
-      saveCursor(root, cursor);
-      recovered = false;
-    }
-    const { changes, head, nextSeq } = await api.changes(cursor, PAGE_LIMIT);
+  // A full pass, with the cursor moved to the head read before it: the periodic
+  // safety net, and the catch-up once a lost folder is back. The pass reads the
+  // on-disk index (which came back with the folder), so unchanged files
+  // reconcile to no-ops and are not re-uploaded. `recovered` is cleared only
+  // AFTER it succeeds — if it throws (a transient network blip), the next poll
+  // must retry it, not skip it.
+  async function fullPass(): Promise<void> {
+    await rewatchIfNeeded();
+    if (stopped) return;
+    const headBefore = (await api.changes(0, 0)).head;
+    await fullSync();
+    cursor = Math.max(cursor, headBefore);
+    saveCursor(root, cursor);
+    recovered = false;
+  }
+
+  // Queue a page of the change feed for the drain.
+  function queueChanges(changes: RemoteChange[]): { applied: number; regainedAccess: boolean } {
     let applied = 0;
     let regainedAccess = false;
     const queued = new Set<string>();
@@ -565,16 +578,37 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         continue;
       }
       if (shouldSkipChange(index, c, queued)) continue;
-      const hint: Hint =
-        c.op === "access_revoked"
-          ? { accessLost: true }
-          : c.op === "delete" || c.version === null
-            ? { remote: undefined }
-            : { remote: { version: c.version } };
-      enqueue(c.path, hint);
+      enqueue(c.path, hintFor(c));
       queued.add(c.path);
       applied++;
     }
+    return { applied, regainedAccess };
+  }
+
+  // Move the cursor past a fully applied page; true when more pages remain.
+  //
+  // Advance on `nextSeq` (the last *scanned* seq, ACL-blind) not the last
+  // visible event, so a page filtered entirely to `[]` for this caller still
+  // moves the cursor forward instead of livelocking on the same window. Fall
+  // back to the last visible event for a server that predates nextSeq.
+  function advanceCursor(changes: RemoteChange[], head: number, nextSeq?: number): boolean {
+    const advanceTo = nextSeq ?? changes.at(-1)?.seq ?? cursor;
+    if (advanceTo > cursor) {
+      cursor = advanceTo;
+      saveCursor(root, cursor);
+    }
+    // More to drain immediately when the scan stopped short of head (a page
+    // truncated by the limit, whether or not its rows were visible to us).
+    return nextSeq !== undefined ? nextSeq < head : changes.length >= PAGE_LIMIT;
+  }
+
+  async function pollBody(): Promise<PollResult> {
+    if (recovered || rewatch) {
+      await fullPass(); // catch up on changes made, on either side, while lost
+      if (stopped) return { applied: 0, head: 0, full: false, failed: 0 };
+    }
+    const { changes, head, nextSeq } = await api.changes(cursor, PAGE_LIMIT);
+    const { applied, regainedAccess } = queueChanges(changes);
     const failures = await drainPending(); // applies + flushes index BEFORE the cursor advances
     // The root went away while this window was in flight: the drain applied
     // nothing, so the cursor must not pass it — and saving it would recreate
@@ -590,22 +624,9 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // Only advance the cursor when every event in this window applied. If any
     // failed, leave the cursor put so the next poll re-fetches and retries the
     // window (succeeded paths re-apply as no-ops). Don't drain-immediately on a
-    // failed full page, or we'd busy-loop the same failing window — fall through
-    // to the poll-interval sleep as backoff.
-    //
-    // Advance on `nextSeq` (the last *scanned* seq, ACL-blind) not the last
-    // visible event, so a page filtered entirely to `[]` for this caller still
-    // moves the cursor forward instead of livelocking on the same window. Fall
-    // back to the last visible event for a server that predates nextSeq.
-    const advanceTo = nextSeq ?? (changes.length > 0 ? changes[changes.length - 1].seq : cursor);
-    if (failures === 0 && advanceTo > cursor) {
-      cursor = advanceTo;
-      saveCursor(root, cursor);
-    }
-    // More to drain immediately when the scan stopped short of head (a page
-    // truncated by the limit, whether or not its rows were visible to us).
-    const full =
-      failures === 0 && (nextSeq !== undefined ? nextSeq < head : changes.length >= PAGE_LIMIT);
+    // failed full page, or we'd busy-loop the same failing window — the poll
+    // loop backs off instead.
+    const full = failures === 0 && advanceCursor(changes, head, nextSeq);
     // Caught up (no more to drain) → settle to idle. When `full`, more pages
     // remain — stay in whatever transferring state the drain reported.
     if (!full) report({ state: "synced" });
@@ -621,12 +642,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         // empty baseline off the dead path, clobbering our in-memory index — so
         // skip the whole reconcile while lost (and never advance the cursor).
         if (!ensureAlive()) return;
-        await rewatchIfNeeded();
-        const headBefore = (await api.changes(0, 0)).head;
-        await fullSync();
-        cursor = Math.max(cursor, headBefore);
-        saveCursor(root, cursor);
-        recovered = false; // this full pass was the catch-up
+        await fullPass();
         log("periodic reconcile complete");
       });
     } catch (e) {
@@ -634,28 +650,34 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     }
   }
 
+  let streak = 0; // polls in a row that failed or left paths unapplied
+  let pollError: string | undefined; // the poll error last logged
+
+  /** How long to wait after a poll; 0 when a full page means more to drain now. */
+  function waitAfter({ full, failed }: PollResult): number {
+    if (pollError !== undefined) log("poll working again");
+    pollError = undefined;
+    if (failed > 0) return retryDelay(++streak, pollMs, "paths");
+    streak = 0;
+    return full ? 0 : pollMs;
+  }
+
+  function waitAfterError(e: unknown): number {
+    const msg = errMsg(e);
+    if (msg !== pollError) log(`poll error: ${msg} — retrying with backoff`);
+    pollError = msg;
+    return retryDelay(++streak, pollMs, e instanceof AuthError ? "auth" : "network");
+  }
+
   async function pollLoop(): Promise<void> {
-    let streak = 0; // polls in a row that failed or left paths unapplied
-    let pollError: string | undefined; // last poll error logged
     while (running) {
-      let wait = pollMs;
+      let wait: number;
       try {
-        const { full, failed } = await pollOnce();
-        if (pollError !== undefined) log("poll working again");
-        pollError = undefined;
-        if (failed > 0) {
-          wait = retryDelay(++streak, pollMs, "paths");
-        } else {
-          streak = 0;
-          if (full) continue; // page was full — drain the backlog immediately
-        }
+        wait = waitAfter(await pollOnce());
       } catch (e) {
-        const msg = errMsg(e);
-        wait = retryDelay(++streak, pollMs, e instanceof AuthError ? "auth" : "network");
-        if (msg !== pollError) log(`poll error: ${msg} — retrying with backoff`);
-        pollError = msg;
+        wait = waitAfterError(e);
       }
-      await sleep(wait);
+      if (wait > 0) await sleep(wait);
     }
   }
 
