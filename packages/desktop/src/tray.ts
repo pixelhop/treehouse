@@ -157,7 +157,23 @@ function render(snapshot: StatusSnapshot): void {
   tray.setTitle(trayGlyph(trayIconKind(agg)));
   tray.setToolTip(trayTooltip(agg));
   lastMenu = buildMenu(snapshot);
-  tray.setContextMenu(Menu.buildFromTemplate(lastMenu));
+  tray.setContextMenu(Menu.buildFromTemplate(withLiteralAmpersands(lastMenu)));
+}
+
+/**
+ * The menu as macOS should draw it. Menus read "&" as marking a shortcut letter
+ * and drop it, so "Privacy & Security" showed as "Privacy  Security" and a
+ * folder named "R&D" as "RD"; "&&" is drawn as one "&". Every label is escaped
+ * here, once, because labels carry free text (folder and workspace names,
+ * reasons, paths, notices) and none of ours uses a shortcut letter. `lastMenu`
+ * keeps the labels as written, for the e2e harness.
+ */
+function withLiteralAmpersands(items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] {
+  return items.map((item) => ({
+    ...item,
+    ...(item.label === undefined ? {} : { label: item.label.replaceAll("&", "&&") }),
+    ...(Array.isArray(item.submenu) ? { submenu: withLiteralAmpersands(item.submenu) } : {}),
+  }));
 }
 
 /** The labels of the menu as last rendered, submenus nested. Separators have none
