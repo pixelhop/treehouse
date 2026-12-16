@@ -227,8 +227,17 @@ export async function runDaemon(): Promise<void> {
       if (!wanted.has(root)) {
         await engine.stop().catch(() => {});
         engines.delete(root);
-        statuses.delete(root);
         fingerprints.delete(root);
+      }
+    }
+    // Forget every folder that is no longer linked, engine or not. A paused
+    // folder has no engine, so a move or unlink of one used to leave its old
+    // path in `status` for good: a phantom row in the app's menu per move.
+    const linked = new Set(links.map((l) => l.root));
+    for (const root of statuses.keys()) {
+      if (!linked.has(root)) {
+        statuses.delete(root);
+        notices.delete(root);
       }
     }
     for (const link of links) {
