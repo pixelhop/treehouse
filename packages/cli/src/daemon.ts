@@ -7,7 +7,7 @@ import { serveIpc } from "./ipc";
 import { rotatingLog } from "./log-file";
 import { type Link, loadLinks } from "./links-store";
 import { ensureAppDir, ensureLogDir, logFilePath, pidPath } from "./paths";
-import { rootAlive, type SyncNotice } from "./sync-core";
+import { FOLDER_PROBLEM, rootAlive, type SyncNotice } from "./sync-core";
 import { fetchLatest, writeLatestSeen } from "./update";
 
 // The background daemon: supervises one sync engine per linked directory (from
@@ -37,9 +37,16 @@ export type DirNotice = SyncNotice & { at: string };
 const NOTICE_LIMIT = 20;
 
 const RETRY_MS = 30_000;
-// A folder whose key was refused waits longer: signing in again sends a reload,
-// which starts it at once, so this retry only matters if nothing else happens.
-const AUTH_RETRY_MS = 5 * 60_000;
+// A folder whose key was refused backs off to a longer wait: signing in again
+// sends a reload, which starts it at once, so this retry only matters if
+// nothing else happens — but a key that was refused for a moment (a deploy, a
+// clock skew) shouldn't keep the folder stopped for five minutes.
+const AUTH_RETRY_MAX_MS = 5 * 60_000;
+
+/** Wait before retrying a folder that failed to start, `attempt` refusals in. */
+export function startRetryMs(auth: boolean, attempt: number): number {
+  return auth ? Math.min(AUTH_RETRY_MAX_MS, RETRY_MS * 2 ** attempt) : RETRY_MS;
+}
 const UPDATE_CHECK_MS = 24 * 60 * 60_000;
 
 export function readPid(): number | undefined {
@@ -87,6 +94,7 @@ export async function runDaemon(): Promise<void> {
   // The last start failure logged per folder, so a folder retried every 30
   // seconds for days logs its failure once, not on every attempt.
   const startErrors = new Map<string, string>();
+  const authRefusals = new Map<string, number>(); // start-ups refused in a row, per folder
   let stopping = false;
 
   /** True when the folder's on-disk credential differs from the running engine's. */
@@ -145,6 +153,10 @@ export async function runDaemon(): Promise<void> {
     let engine: Engine | undefined;
     try {
       const cfg = loadConfig(link.root);
+      // The link remembers which workspace this folder belongs to. Another
+      // workspace's folder put at the path would otherwise be synced with the
+      // key it carries — the engine refuses it too, once running.
+      if (cfg.workspaceId !== link.workspaceId) throw new Error(FOLDER_PROBLEM.foreign);
       engine = createEngine(link.root, cfg, {
         log: (m) => logLine(link.root, m),
         // Surface the engine's live folder-state transitions (synced /
@@ -177,6 +189,7 @@ export async function runDaemon(): Promise<void> {
       record(link, "syncing", engine);
       logLine(link.root, "syncing");
       startErrors.delete(link.root);
+      authRefusals.delete(link.root);
     } catch (e) {
       // Release the claim so the retry below — or a later reload — can try
       // again, and make sure a half-started engine isn't left watching.
@@ -198,7 +211,10 @@ export async function runDaemon(): Promise<void> {
     // happened to be in flight ("put <path> failed: 401") and the tray offers
     // no way out, when the actionable state is auth-lost + "Re-authenticate…".
     const auth = e instanceof AuthError;
-    const retryMs = auth ? AUTH_RETRY_MS : RETRY_MS;
+    const attempt = auth ? (authRefusals.get(link.root) ?? 0) : 0;
+    if (auth) authRefusals.set(link.root, attempt + 1);
+    else authRefusals.delete(link.root);
+    const retryMs = startRetryMs(auth, attempt);
     if (auth) {
       record(
         link,
@@ -211,7 +227,12 @@ export async function runDaemon(): Promise<void> {
     }
     const line = `${auth ? "auth lost" : "error"}: ${msg}`;
     if (startErrors.get(link.root) !== line) {
-      logLine(link.root, `${line} — retrying every ${retryMs / 1000}s`);
+      logLine(
+        link.root,
+        auth
+          ? `${line} — retrying from ${retryMs / 1000}s, backing off to ${AUTH_RETRY_MAX_MS / 60_000} min`
+          : `${line} — retrying every ${retryMs / 1000}s`,
+      );
       startErrors.set(link.root, line);
     }
     setTimeout(() => {

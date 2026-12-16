@@ -1,9 +1,9 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import type { DirStatus } from "../src/daemon";
+import { type DirStatus, startRetryMs } from "../src/daemon";
 import { sendIpc } from "../src/ipc";
 import { relocateLink, removeLink, saveLinks, setPaused } from "../src/links-store";
 
@@ -111,5 +111,29 @@ describe("daemon reload", () => {
     } finally {
       chmodSync(join(root, ".treehouse"), 0o755);
     }
+  });
+
+  // #2: restarted with a folder from another workspace at a linked path.
+  it("won't sync a folder whose config names another workspace", { timeout: 20_000 }, async () => {
+    const root = folder("swapped");
+    writeFileSync(
+      join(root, ".treehouse", "config.json"),
+      JSON.stringify({ apiBase: "http://127.0.0.1:9", apiKey: "k", workspaceId: "other" }),
+    );
+    saveLinks([{ root, workspaceId: "ws" }]);
+    await startDaemon();
+    const res = (await sendIpc({ cmd: "status" })) as { dirs: DirStatus[] };
+    expect(res.dirs[0]?.state).toBe("error");
+    expect(res.dirs[0]?.error).toMatch(/different workspace/);
+  });
+});
+
+// #11: a refused key at start-up was first retried after the full 5 minutes.
+describe("start-up retries", () => {
+  it("start at 30 s and back off to 5 minutes for a refused key", () => {
+    expect([0, 1, 2, 3, 4, 5].map((n) => startRetryMs(true, n))).toEqual([
+      30_000, 60_000, 120_000, 240_000, 300_000, 300_000,
+    ]);
+    expect(startRetryMs(false, 5)).toBe(30_000);
   });
 });
