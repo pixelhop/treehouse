@@ -66,6 +66,37 @@ describe("startWatcher", () => {
     expect(h.created[1]?.usePolling).toBe(true); // re-created in polling mode
   });
 
+  it("says when the root itself goes away, and only then", async () => {
+    let gone = 0;
+    const created: FakeWatcher[] = [];
+    const watcher = startWatcher({
+      root: "/work",
+      onEvent: () => {},
+      onRootGone: () => {
+        gone += 1;
+      },
+      watchFactory: () => {
+        const fake = new FakeWatcher();
+        created.push(fake);
+        return fake as unknown as FSWatcher;
+      },
+    });
+    created[0]?.emit("ready");
+    await watcher.ready;
+
+    created[0]?.emit("unlinkDir", "/work/sub");
+    expect(gone).toBe(0);
+    created[0]?.emit("unlinkDir", "/work");
+    expect(gone).toBe(1);
+  });
+
+  it("closing before the initial scan finishes releases anyone waiting for ready", async () => {
+    const h = harness();
+    await h.watcher.close(); // `ready` was never emitted
+    await h.watcher.ready;
+    expect(h.latest().closed).toBe(true);
+  });
+
   it("ignore predicate matches .treehouse + editor temp files, not normal paths", () => {
     expect(ignored(".treehouse/cursor.json")).toBe(true);
     expect(ignored(".DS_Store")).toBe(true);

@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { ApiClient, AuthError, type RemoteChange } from "./api-client";
 import type { Config } from "./config";
 import { loadCursor, saveCursor } from "./cursor-store";
@@ -176,6 +177,25 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   // while lost, without re-uploading unchanged files (the on-disk index matches).
   let liveness: Liveness = "alive";
   let recovered = false;
+  // The watcher stays bound to the directory it started on: once the root is
+  // moved away it reports nothing, even after a folder returns to the same path.
+  // Set when the root is seen to go away (by the watcher itself, or by the
+  // liveness check), so the next turn with the root alive starts a fresh one.
+  // Without it, local changes after a rename-and-back waited for the 5-minute
+  // reconcile while the folder read as up to date.
+  let rewatch = false;
+  // Which directory the watcher was started on (device + inode), so a different
+  // directory moved in at the same path is noticed even when no poll ever sees
+  // the root missing.
+  let watchedDir: string | undefined;
+  function dirIdentity(): string | undefined {
+    try {
+      const st = statSync(root);
+      return `${st.dev}:${st.ino}`;
+    } catch {
+      return undefined;
+    }
+  }
 
   // Reported folder state, deduped: onState fires only on an actual transition,
   // so an idle caught-up engine doesn't re-emit `synced` every poll.
@@ -192,6 +212,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
       liveness = next;
       if (next === "alive") {
         recovered = true;
+        rewatch = true;
         log("folder reappeared — resuming sync");
         report({ state: "synced" });
       } else {
@@ -202,6 +223,11 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         log(`sync suspended: ${reason}`);
         report({ state: "error", reason });
       }
+    }
+    if (liveness === "alive" && !rewatch && watchedDir && dirIdentity() !== watchedDir) {
+      log("a different folder is now at this path — catching up");
+      recovered = true;
+      rewatch = true;
     }
     return liveness === "alive";
   }
@@ -238,6 +264,14 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     if (!ensureAlive()) {
       pending.clear();
       return 0;
+    }
+    // While the watcher is known to be stale, what it reported describes a
+    // directory that has gone: an `unlink` for every file of a folder that was
+    // swapped for another would otherwise delete them from the workspace. The
+    // catch-up pass that follows the new watcher looks at the disk instead.
+    if (rewatch) {
+      for (const [path, hint] of pending) if ("local" in hint) pending.delete(path);
+      if (pending.size === 0) return 0;
     }
     report({ state: "transferring" });
     const ctx: SyncContext = {
@@ -413,16 +447,59 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     });
   }
 
+  function watch(): Watcher {
+    watchedDir = dirIdentity();
+    return startWatcher({
+      root,
+      onEvent: (e) => {
+        if (rewatch) return; // stale watcher: see drainPending
+        enqueue(e.path, { local: true });
+        void exclusive(drainPending).catch((err) => {
+          log(`watcher drain failed: ${errMsg(err)}`);
+        });
+      },
+      onDegrade: (reason) => log(`watcher degraded to polling (${reason})`),
+      // The root may already be back (a quick rename and undo) before any poll
+      // sees it missing, so this alone must lead to a fresh watcher and a
+      // catch-up for whatever changed in between.
+      onRootGone: () => {
+        recovered = true;
+        rewatch = true;
+      },
+      watchFactory: opts.watchFactory,
+    });
+  }
+
+  // Replace a watcher left bound to a root that went away. Runs inside an
+  // exclusive turn, with the root alive, BEFORE the catch-up pass: a file saved
+  // before the new watcher is ready is found by that pass, one saved after is
+  // reported by the watcher, so none falls between them (start() relies on the
+  // same order). Closing the old watcher and starting a new one (initial files
+  // ignored) issue no events, so neither can propagate a delete.
+  async function rewatchIfNeeded(): Promise<void> {
+    if (!rewatch || !watcher || stopped) return; // before start() wires one, it will
+    await watcher.close();
+    if (stopped) return;
+    watcher = watch();
+    await watcher.ready; // close() releases this, so a stop() here can't hang
+    if (stopped) return;
+    rewatch = false;
+    log("watching the folder again");
+  }
+
   async function pollBody(): Promise<{ applied: number; head: number; full: boolean }> {
+    if (rewatch) {
+      await rewatchIfNeeded();
+      if (stopped) return { applied: 0, head: 0, full: false };
+    }
     if (recovered) {
-      // Marker reappeared: catch up on remote changes made while we were lost.
-      // runSync reads the on-disk index (which came back with the folder), so
-      // unchanged files reconcile to no-ops and are not re-uploaded. Clear the
-      // flag only AFTER a successful catch-up — if runSync throws (a transient
-      // network blip), the next poll must retry the catch-up, not skip it.
+      // Marker reappeared: catch up on changes made while we were lost, on
+      // either side. The pass reads the on-disk index (which came back with the
+      // folder), so unchanged files reconcile to no-ops and are not re-uploaded.
+      // Clear the flag only AFTER a successful catch-up — if it throws (a
+      // transient network blip), the next poll must retry it, not skip it.
       const headBefore = (await api.changes(0, 0)).head;
-      await runSync(root, cfg, api);
-      index = loadIndex(root, cfg.workspaceId);
+      await fullSync();
       cursor = Math.max(cursor, headBefore);
       saveCursor(root, cursor);
       recovered = false;
@@ -452,6 +529,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
       applied++;
     }
     const failures = await drainPending(); // applies + flushes index BEFORE the cursor advances
+    // The root went away while this window was in flight: the drain applied
+    // nothing, so the cursor must not pass it — and saving it would recreate
+    // `.treehouse/` under the vacated path. The catch-up on return covers it.
+    if (liveness !== "alive") return { applied: 0, head, full: false };
     if (regainedAccess) {
       // Pull the now-visible files. runSync re-lists the whole workspace, so it
       // picks up everything the access grant exposed regardless of subtree size.
@@ -493,10 +574,12 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
         // empty baseline off the dead path, clobbering our in-memory index — so
         // skip the whole reconcile while lost (and never advance the cursor).
         if (!ensureAlive()) return;
+        await rewatchIfNeeded();
         const headBefore = (await api.changes(0, 0)).head;
         await fullSync();
         cursor = Math.max(cursor, headBefore);
         saveCursor(root, cursor);
+        recovered = false; // this full pass was the catch-up
         log("periodic reconcile complete");
       });
     } catch (e) {
@@ -536,17 +619,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     if (ensureAlive() && existing === undefined) await bootstrap();
     if (stopped) return;
 
-    watcher = startWatcher({
-      root,
-      onEvent: (e) => {
-        enqueue(e.path, { local: true });
-        void exclusive(drainPending).catch((err) => {
-          log(`watcher drain failed: ${errMsg(err)}`);
-        });
-      },
-      onDegrade: (reason) => log(`watcher degraded to polling (${reason})`),
-      watchFactory: opts.watchFactory,
-    });
+    watcher = watch();
     await watcher.ready;
     if (stopped) {
       await watcher.close();
