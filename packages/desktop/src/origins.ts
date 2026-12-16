@@ -5,6 +5,7 @@
 // unit-testable.
 
 import { bundleOrigin } from "./bundle-urls";
+import { parseDescriptor } from "./descriptor";
 
 export interface TrustedOrigins {
   /** The web app origin: the deployed SPA whose invite, share and other pages
@@ -75,4 +76,41 @@ export function needsTrustPrompt(appOrigin: string, linkedOrigins: string[] = []
   const o = normalizeOrigin(appOrigin);
   if (o === null) return true; // unparseable → prompt (and it will fail validation)
   return !linkedOrigins.some((l) => normalizeOrigin(l) === o);
+}
+/**
+ * The server to open the window on when `appOrigin` can't be asked for its API
+ * address right now (it is down, or this Mac is offline): the API address
+ * recorded in the config of a folder connected through that same web app.
+ * Null when no folder records one.
+ *
+ * Opening the window anyway is what lets the bundled UI say the server can't
+ * be reached, and carry on by itself once it can. Trust is unchanged: the
+ * caller passes only an origin this Mac already trusts, and the API address is
+ * one this Mac already syncs with, held to the descriptor's own rules (https,
+ * or a local address in development).
+ */
+export function recordedServer(
+  appOrigin: string,
+  folders: readonly { appOrigin?: string; apiBase?: string }[],
+  opts: { allowInsecure?: boolean } = {},
+): TrustedOrigins | null {
+  const app = normalizeOrigin(appOrigin);
+  if (app === null) return null;
+  for (const folder of folders) {
+    if (!folder.appOrigin || !folder.apiBase || normalizeOrigin(folder.appOrigin) !== app) continue;
+    const recorded = parseDescriptor({ product: "treehouse", apiUrl: folder.apiBase }, opts);
+    if (recorded) return { app: appOrigin, api: recorded.apiUrl };
+  }
+  return null;
+}
+/**
+ * The web app origin to open the window for: `preferred` (a link's own) when
+ * this Mac trusts it, else the first trusted one, else the default. A link is
+ * untrusted input, and opening a window on an origin nobody vetted would skip
+ * the trust-on-first-use prompt.
+ */
+export function pickAppOrigin(preferred: string | undefined, trusted: readonly string[]): string {
+  const known = [DEFAULT_APP_ORIGIN, ...trusted];
+  if (preferred && known.includes(preferred)) return preferred;
+  return trusted[0] ?? DEFAULT_APP_ORIGIN;
 }

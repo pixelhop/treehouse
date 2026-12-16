@@ -9,7 +9,9 @@ import { askSession, unreachableDestination } from "#workspace-ui/utils/serverRe
 // "Try again" asks for the session again. Signed in: on to where the person
 // was going (`to`, a path in this app). Signed out: to sign-in, carrying that
 // destination. Still no answer: the screen stays and says so. It also asks
-// when the browser reports it is back online and when the window regains focus.
+// when the browser reports it is back online, when the window regains focus,
+// and quietly every so often: a server that comes back while the connection
+// never dropped fires neither event, and the screen promises to carry on.
 //
 // A page of the layer, because both apps need it, in the chromeless
 // `onboarding` frame both use for a page with no workspace around it, like the
@@ -35,35 +37,45 @@ const host = hostOf(webApp.serverAddress);
 const checking = ref(false);
 const stillUnreachable = ref(false);
 
-async function tryAgain() {
+/** How often the screen asks by itself. */
+const ASK_EVERY_MS = 10_000;
+
+async function tryAgain(quietly = false) {
   if (checking.value) return;
   checking.value = true;
   try {
     const answer = await askSession(() => authClient.getSession());
-    if (answer === "signed-in") {
-      // The session store every `useSession()` reads failed its own first
-      // load while the server was away, and nothing else asks it again: without
-      // this the workspace comes back with no name in the account menu.
-      await authClient.$store.atoms.session?.get().refetch();
-      await navigateTo(destination.value, { replace: true });
-    } else if (answer === "signed-out") {
-      await webApp.goToPage("/sign-in", { redirect: destination.value }, { replace: true });
-    } else {
-      stillUnreachable.value = true;
-    }
+    if (answer !== "unreachable") await carryOn(answer);
+    else if (!quietly) stillUnreachable.value = true;
   } finally {
     checking.value = false;
   }
 }
 
+/** The server answered: on to where the person was going, or to sign-in. */
+async function carryOn(answer: "signed-in" | "signed-out") {
+  if (answer === "signed-out") {
+    await webApp.goToPage("/sign-in", { redirect: destination.value }, { replace: true });
+    return;
+  }
+  // The session store every `useSession()` reads failed its own first
+  // load while the server was away, and nothing else asks it again: without
+  // this the workspace comes back with no name in the account menu.
+  await authClient.$store.atoms.session?.get().refetch();
+  await navigateTo(destination.value, { replace: true });
+}
+
 const onBack = () => void tryAgain();
+let timer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   window.addEventListener("online", onBack);
   window.addEventListener("focus", onBack);
+  timer = setInterval(() => void tryAgain(true), ASK_EVERY_MS);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("online", onBack);
   window.removeEventListener("focus", onBack);
+  clearInterval(timer);
 });
 </script>
 
@@ -84,7 +96,7 @@ onBeforeUnmount(() => {
           type="button"
           class="inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-fg transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="checking"
-          @click="tryAgain"
+          @click="tryAgain()"
         >
           {{ checking ? "Checking…" : "Try again" }}
         </button>

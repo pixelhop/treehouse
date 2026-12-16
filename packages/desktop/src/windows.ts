@@ -1,7 +1,12 @@
 import { join } from "node:path";
 import { BrowserWindow, dialog, session, shell, type WebContents } from "electron";
 import { setBundleTarget, setFailedNavigationHandler } from "./bundle-server";
-import { bundleUrlForWebRoute, bundleWorkspaceUrl, isBundleApiPage } from "./bundle-urls";
+import {
+  bundleUrl,
+  bundleUrlForWebRoute,
+  bundleWorkspaceUrl,
+  isBundleApiPage,
+} from "./bundle-urls";
 import { failedDownloadDetail } from "./downloads";
 import { sameServer, type TrustedOrigins } from "./origins";
 import {
@@ -210,4 +215,62 @@ export function loadInWorkspaceWindow(url: string, origins: TrustedOrigins): Bro
   const win = openWorkspaceWindow(url, origins);
   if (win.webContents.getURL() && win.webContents.getURL() !== url) void win.loadURL(url);
   return win;
+}
+/**
+ * After a sign-out the window's page didn't ask for (the menu bar's Sign Out),
+ * take the window to the bundle's sign-in page. Wiping the session doesn't
+ * change what a page already shows, so a file stayed readable on screen after
+ * signing out. A page that asked for the sign-out goes to sign-in itself, so
+ * this is only for the menu bar.
+ *
+ * As in the window's own sign-out, a file with unsaved changes asks first:
+ * they can't be saved any more, and "Cancel" keeps them on screen to copy. The
+ * page's `beforeunload` would otherwise cancel the navigation without a word.
+ * The history goes too, so the page signed out of isn't one Back away.
+ */
+export async function showSignInAfterSignOut(): Promise<void> {
+  const win = getWorkspaceWindow();
+  if (!win) return;
+  const signIn = bundleUrl("/sign-in");
+  if (!(await leaveFor(win, signIn, false))) {
+    if (!(await discardUnsavedChanges(win)) || win.isDestroyed()) return;
+    await leaveFor(win, signIn, true);
+  }
+  if (!win.isDestroyed()) win.webContents.navigationHistory.clear();
+}
+
+/** Load `url`, overriding the page's `beforeunload` when `force`. False when
+ * the page held on to itself (it has unsaved changes). */
+async function leaveFor(win: BrowserWindow, url: string, force: boolean): Promise<boolean> {
+  const wc = win.webContents;
+  let held = false;
+  const onHold = (e: Electron.Event): void => {
+    if (force) e.preventDefault();
+    else held = true;
+  };
+  wc.on("will-prevent-unload", onHold);
+  try {
+    await win.loadURL(url);
+  } catch {
+    // A load the page cancelled rejects. Anything else: the window still tries.
+  } finally {
+    if (!win.isDestroyed()) wc.off("will-prevent-unload", onHold);
+  }
+  return !held;
+}
+
+async function discardUnsavedChanges(win: BrowserWindow): Promise<boolean> {
+  if (win.isDestroyed()) return false;
+  const { response } = await dialog.showMessageBox(win, {
+    type: "warning",
+    title: "Treehouse",
+    message: "Discard unsaved changes?",
+    detail:
+      "You're signed out, so your changes to this file can't be saved any more. " +
+      "Cancel keeps them on screen so you can copy them.",
+    buttons: ["Discard Changes", "Cancel"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return response === 0;
 }
