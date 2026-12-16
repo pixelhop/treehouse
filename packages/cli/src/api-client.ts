@@ -175,6 +175,8 @@ export interface RemoteEntry {
   version: number;
   size: number;
   contentType: string;
+  /** sha256 of the bytes; absent from older servers. */
+  hash?: string;
 }
 
 /** One row of the workspace change feed (the fields the engine consumes). */

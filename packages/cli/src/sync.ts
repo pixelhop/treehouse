@@ -4,10 +4,11 @@ import { loadIndex, saveIndex } from "./index-store";
 import { type Action, reconcile, type RemoteState } from "./reconcile";
 import {
   applyAction,
-  checkRootLiveness,
   dirIdentity,
   folderProblem,
   localStateOf,
+  NAME_CLASH,
+  nameKey,
   type ScanEntry,
   FolderChangedError,
   ScanIncompleteError,
@@ -15,6 +16,7 @@ import {
   scanLocal,
   type SyncContext,
   type SyncSummary,
+  UNREADABLE,
 } from "./sync-core";
 
 export type { SyncSummary } from "./sync-core";
@@ -44,13 +46,14 @@ interface Decision {
 // workspace) or a large batch would be deleted at once, that's almost never a
 // real intent to wipe the folder — keep the local files and re-upload them.
 function decideAll(
-  { index, summary }: SyncContext,
+  { root, index, summary }: SyncContext,
   local: Map<string, ScanEntry>,
   remote: Map<string, RemoteState>,
 ): Decision[] {
   const paths = new Set<string>(
     [...local.keys(), ...remote.keys(), ...Object.keys(index)].filter((path) => !ignored(path)),
   );
+  const clashing = nameClashes(root, remote.keys());
   const decisions = [...paths].map((path): Decision => {
     const localEntry = local.get(path);
     // A file we couldn't read is a file we know nothing about, and BOTH ways of
@@ -58,12 +61,23 @@ function decideAll(
     // remote change pull over an unpushed local edit with no conflicted copy.
     // Decide nothing, report it, retry next pass (see scanOne).
     if (localEntry?.unreadable) {
-      summary.failed.push({ path, reason: "could not be read — left untouched, will retry" });
+      summary.failed.push({ path, reason: UNREADABLE, standing: "unreadable" });
+      return { path, localEntry, action: { type: "noop" } };
+    }
+    // Two server files this folder holds as one: whichever is acted on, the
+    // other is overwritten or deleted. Leave both, and the disk, as they are.
+    if (clashing(path)) {
+      summary.failed.push({ path, reason: NAME_CLASH, standing: "clash" });
       return { path, localEntry, action: { type: "noop" } };
     }
     const action = reconcile(localStateOf(localEntry), remote.get(path), index[path]);
     return { path, localEntry, action };
   });
+  // Removals first: a rename that only changes capitals is a removal and a
+  // new file, and the new one can only be written once the old one is gone.
+  decisions.sort(
+    (a, b) => Number(!REMOVALS.has(a.action.type)) - Number(!REMOVALS.has(b.action.type)),
+  );
 
   const deletions = decisions.filter((d) => d.action.type === "deleteLocal");
   if (remote.size === 0 || deletions.length >= MASS_DELETE_LIMIT) {
@@ -73,6 +87,16 @@ function decideAll(
     }
   }
   return decisions;
+}
+
+const REMOVALS = new Set<Action["type"]>(["deleteLocal", "pushDelete", "dropIndex"]);
+
+/** Whether a path names the same file here as another the server holds. */
+function nameClashes(root: string, remote: Iterable<string>): (path: string) => boolean {
+  const key = nameKey(root);
+  const seen = new Map<string, number>();
+  for (const p of remote) seen.set(key(p), (seen.get(key(p)) ?? 0) + 1);
+  return (path) => (seen.get(key(path)) ?? 0) > 1;
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -97,7 +121,7 @@ async function applyAll(
 ): Promise<FolderChangedError | AuthError | undefined> {
   let applied = 0;
   for (const { path, action, localEntry } of decisions) {
-    if (cancelled()) return;
+    if (cancelled()) return undefined;
     if (!stillMine()) return new FolderChangedError();
     try {
       await applyAction(ctx, path, action, localEntry);
@@ -108,6 +132,7 @@ async function applyAll(
     }
     if (++applied % INDEX_FLUSH_EVERY === 0) save();
   }
+  return undefined;
 }
 
 // Full reconcile pass: scan the whole tree, list the whole remote, reconcile the
@@ -153,8 +178,10 @@ export async function runSync(
   // And it holds for the whole pass, not just its start: a folder moved away
   // part-way would make every file not yet reached look deleted, and writing
   // the baseline would recreate `.treehouse/` at the vacated path.
+  // Its config is checked each time too: relinked in place to another workspace,
+  // it is no more this pass's folder than one moved in.
   const dir = dirIdentity(root);
-  const stillMine = () => checkRootLiveness(root) === "alive" && dirIdentity(root) === dir;
+  const stillMine = () => !folderProblem(root, cfg) && dirIdentity(root) === dir;
 
   const index = loadIndex(root, cfg.workspaceId);
   // `oversizeWarned` is the CALLER's set, not a fresh one: the watch engine shares
@@ -185,11 +212,11 @@ export async function runSync(
   }
   const remoteList = await api.list();
   if (!stillMine()) {
-    summary.rootLost = "missing";
+    summary.rootLost = folderProblem(root, cfg) ?? "missing";
     return summary;
   }
   const remote = new Map<string, RemoteState>(
-    remoteList.map((e) => [e.path, { version: e.version }]),
+    remoteList.map((e) => [e.path, { version: e.version, hash: e.hash }]),
   );
 
   // Writes the baseline, unless the folder is no longer this pass's to write to.
@@ -200,7 +227,7 @@ export async function runSync(
   };
   const ended = await applyAll(ctx, decideAll(ctx, local, remote), stillMine, save, cancelled);
   if (ended instanceof FolderChangedError || !save()) {
-    summary.rootLost = "missing";
+    summary.rootLost = folderProblem(root, cfg) ?? "missing";
     return summary; // the baseline stays as it was: nothing more is written
   }
   // Surface a refused key only now that the baseline is safely on disk.

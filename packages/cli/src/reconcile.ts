@@ -12,6 +12,8 @@ export interface LocalState {
 }
 export interface RemoteState {
   version: number;
+  /** sha256 of the server's bytes, when the server says (its file list does). */
+  hash?: string;
 }
 export interface IndexEntry {
   version: number;
@@ -45,37 +47,56 @@ export function reconcile(
   remote: RemoteState | undefined,
   index: IndexEntry | undefined,
 ): Action {
-  const localExists = local !== undefined;
-  const remoteExists = remote !== undefined;
-
-  // No baseline: the path is new to sync on one or both sides.
-  if (!index) {
-    if (localExists && remoteExists) return { type: "create", onRemote: true }; // both-new same path -> server arbitrates (412 -> pull copy)
-    if (localExists) return { type: "create" };
-    if (remoteExists) return { type: "pull" };
-    return { type: "noop" };
+  if (!index) return firstSight(local, remote);
+  // The same version with other bytes: deleted and recreated on the server
+  // under a number this baseline already holds (history from before versions
+  // carried on past a delete). The baseline then describes neither side, so an
+  // edit here goes up as a new file, which the server keeps as a conflicted
+  // copy: pushed on base v1 it would be accepted, over bytes never seen here.
+  if (
+    remote?.version === index.version &&
+    remote.hash !== undefined &&
+    remote.hash !== index.hash
+  ) {
+    return local && local.hash !== index.hash
+      ? { type: "create", onRemote: true }
+      : { type: "pull" };
   }
+  return sinceBaseline(local, remote, index);
+}
 
-  const localChanged = localExists && local.hash !== index.hash;
-  const remoteChanged = remoteExists && remote.version !== index.version;
-  const localDeleted = !localExists;
-  const remoteDeleted = !remoteExists;
-
-  // Both sides deleted -> converge.
-  if (localDeleted && remoteDeleted) return { type: "dropIndex" };
-
-  // Delete vs edit -> the edit wins (resurrection over loss).
-  if (localDeleted && remoteChanged) return { type: "pull" };
-  if (remoteDeleted && localChanged) return { type: "create" };
-
-  // Delete vs untouched -> propagate the delete.
-  if (localDeleted) return { type: "pushDelete", baseVersion: index.version };
-  if (remoteDeleted) return { type: "deleteLocal" };
-
-  // Edits.
-  if (localChanged && remoteChanged) return { type: "push", baseVersion: index.version }; // -> 412 -> pull conflicted copy
-  if (localChanged) return { type: "push", baseVersion: index.version };
-  if (remoteChanged) return { type: "pull" };
-
+// No baseline: the path is new to sync on one or both sides.
+function firstSight(local: LocalState | undefined, remote: RemoteState | undefined): Action {
+  if (local && remote) return { type: "create", onRemote: true }; // both-new same path -> server arbitrates (412 -> pull copy)
+  if (local) return { type: "create" };
+  if (remote) return { type: "pull" };
   return { type: "noop" };
+}
+
+function sinceBaseline(
+  local: LocalState | undefined,
+  remote: RemoteState | undefined,
+  index: IndexEntry,
+): Action {
+  if (!local || !remote) return deletedOnASide(local, remote, index);
+  // Edits. Both changed -> push -> 412 -> pull conflicted copy.
+  if (local.hash !== index.hash) return { type: "push", baseVersion: index.version };
+  return remote.version !== index.version ? { type: "pull" } : { type: "noop" };
+}
+
+function deletedOnASide(
+  local: LocalState | undefined,
+  remote: RemoteState | undefined,
+  index: IndexEntry,
+): Action {
+  // Both sides deleted -> converge.
+  if (!local && !remote) return { type: "dropIndex" };
+  // Delete vs edit -> the edit wins (resurrection over loss); delete vs
+  // untouched -> propagate the delete.
+  if (!local) {
+    return remote?.version !== index.version
+      ? { type: "pull" }
+      : { type: "pushDelete", baseVersion: index.version };
+  }
+  return local.hash !== index.hash ? { type: "create" } : { type: "deleteLocal" };
 }

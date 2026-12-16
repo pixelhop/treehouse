@@ -1749,3 +1749,239 @@ describe("is this still my folder", () => {
     await engine.stop();
   });
 });
+// Second review of PR #29: each reproduced on the head before its fix.
+describe("second review: drains", () => {
+  class Scripted extends EventEmitter {
+    close() {
+      return Promise.resolve();
+    }
+  }
+  const setup = async (seed: Record<string, string>) => {
+    const server = new FakeServer();
+    for (const [n, c] of Object.entries(seed)) server.seed(n, c);
+    const base = mkdtempSync(join(tmpdir(), "th-r2-"));
+    const root = join(base, "Synced");
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    writeFileSync(join(root, ".treehouse", "config.json"), JSON.stringify(cfg));
+    const watchers: Scripted[] = [];
+    const states: EngineState[] = [];
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: (() => {
+        const w = new Scripted();
+        watchers.push(w);
+        setImmediate(() => w.emit("ready"));
+        return w as unknown as FSWatcher;
+      }) as never,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+      onState: (s) => states.push(s),
+    });
+    await engine.start();
+    await engine.pollOnce();
+    return { server, base, root, watchers, states, engine };
+  };
+  // Holds every download until `open()`, calling `during` once the first one starts.
+  const holdGets = (server: FakeServer, during: () => void) => {
+    let open: () => void = () => {};
+    const opened = new Promise<void>((r) => {
+      open = r;
+    });
+    const get = server.get.bind(server);
+    let started = false;
+    server.get = async (p: string) => {
+      if (!started) {
+        started = true;
+        during();
+      }
+      await opened;
+      return get(p);
+    };
+    return () => open();
+  };
+
+  it("stops a drain when the folder's config is replaced by another workspace's", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `f${i}.md`);
+    const { server, root, watchers, engine } = await setup(
+      Object.fromEntries(names.map((n) => [n, "v1"])),
+    );
+    let open: () => void = () => {};
+    const opened = new Promise<void>((r) => {
+      open = r;
+    });
+    const put = server.put.bind(server);
+    let inFlight = 0;
+    server.put = (async (...args: Parameters<FakeServer["put"]>) => {
+      inFlight += 1;
+      await opened;
+      return put(...args);
+    }) as never;
+    for (const n of names) writeFileSync(join(root, n), "edited");
+    for (const n of names) watchers[0]?.emit("change", join(root, n));
+    await until(() => inFlight === 8, 2_000);
+    writeFileSync(
+      join(root, ".treehouse", "config.json"),
+      JSON.stringify({ ...cfg, workspaceId: "someone-else" }),
+    );
+    open();
+    // Let the drain run to its end before stopping, which would end it too.
+    await until(() => inFlight > 8, 500);
+    await engine.stop();
+
+    expect(server.puts.length).toBe(8);
+  });
+
+  it("doesn't report synced after a drain the folder's move cut short", async () => {
+    const { server, base, root, states, engine } = await setup({ "f.md": "v1" });
+    server.seed("f.md", "v2", 2);
+    const release = holdGets(server, () =>
+      setImmediate(() => {
+        renameSync(root, join(base, "Moved"));
+        release();
+      }),
+    );
+    await engine.pollOnce().catch(() => {});
+    await engine.stop();
+
+    expect(states.at(-1)?.state).toBe("error");
+  });
+
+  it("counts a file removed while it downloads as not applied", async () => {
+    const { server, root, engine } = await setup({ "f.md": "v1" });
+    const before = loadCursor(root);
+    server.seed("f.md", "v2", 2);
+    const release = holdGets(server, () => {
+      rmSync(join(root, "f.md"));
+      release();
+    });
+    const r = await engine.pollOnce();
+    await engine.stop();
+
+    expect(r.failed).toBe(1);
+    expect(loadCursor(root)).toBe(before);
+  });
+});
+
+// Second review of PR #29, A: names a case-insensitive folder can't tell apart.
+// On the real temporary volume, so only where that volume is case-insensitive
+// (macOS by default); on a case-sensitive one there is nothing to protect.
+const caseInsensitiveTmp = (() => {
+  const d = mkdtempSync(join(tmpdir(), "th-case-"));
+  writeFileSync(join(d, "probe"), "");
+  return existsSync(join(d, "PROBE"));
+})();
+describe.runIf(caseInsensitiveTmp)("names that differ only in capital letters", () => {
+  class Scripted extends EventEmitter {
+    close() {
+      return Promise.resolve();
+    }
+  }
+  const setup = async (seed: Record<string, string>, local: Record<string, string> = {}) => {
+    const server = new FakeServer();
+    for (const [n, c] of Object.entries(seed)) server.seed(n, c);
+    const root = tmp();
+    for (const [n, c] of Object.entries(local)) {
+      mkdirSync(join(root, n, ".."), { recursive: true });
+      writeFileSync(join(root, n), c);
+    }
+    const watchers: Scripted[] = [];
+    const logs: string[] = [];
+    const engine = createEngine(root, cfg, {
+      api: server.asApi(),
+      watchFactory: (() => {
+        const w = new Scripted();
+        watchers.push(w);
+        setImmediate(() => w.emit("ready"));
+        return w as unknown as FSWatcher;
+      }) as never,
+      pollIntervalMs: 1_000_000,
+      reconcileIntervalMs: 1_000_000,
+      log: (m) => logs.push(m),
+    });
+    await engine.start();
+    await engine.pollOnce();
+    const settle = async () => {
+      for (let i = 0; i < 3; i++) await engine.pollOnce();
+    };
+    return { server, root, watchers, logs, engine, settle };
+  };
+  const remoteText = (server: FakeServer, p: string) =>
+    server.files.has(p) ? Buffer.from(server.files.get(p)?.bytes ?? []).toString() : undefined;
+  const clashLines = (logs: string[]) => logs.filter((l) => /capital letters/.test(l));
+
+  it("leaves both alone on a first sync, and says so once each", async () => {
+    const { server, root, logs, engine, settle } = await setup({
+      "a.md": "lower",
+      "A.md": "UPPER",
+    });
+    await settle();
+    const r = await engine.pollOnce();
+    await engine.stop();
+
+    expect(remoteText(server, "a.md")).toBe("lower");
+    expect(remoteText(server, "A.md")).toBe("UPPER");
+    expect(server.puts).toEqual([]);
+    expect(readdirSync(root).filter((n) => n !== ".treehouse")).toEqual([]);
+    expect(clashLines(logs)).toHaveLength(2);
+    expect(r.failed).toBe(0);
+  });
+
+  it("touches neither when the other arrives later, nor after a local edit", async () => {
+    const { server, root, watchers, engine, settle } = await setup({ "a.md": "lower" });
+    server.seed("A.md", "UPPER");
+    await settle();
+    writeFileSync(join(root, "a.md"), "edited here");
+    watchers.at(-1)?.emit("change", join(root, "a.md"));
+    await settle();
+    const cursor = loadCursor(root);
+    await engine.stop();
+
+    expect(remoteText(server, "a.md")).toBe("lower");
+    expect(remoteText(server, "A.md")).toBe("UPPER");
+    expect(server.puts).toEqual([]);
+    expect(readFileSync(join(root, "a.md"), "utf8")).toBe("edited here");
+    expect(cursor).toBe(server.seq);
+  });
+
+  it("refuses a clash in a folder's name too, but not two files in one folder", async () => {
+    const { server, root, engine, settle } = await setup({
+      "Docs/x.md": "1",
+      "docs/x.md": "2",
+      "Notes/a.md": "a",
+      "notes/b.md": "b",
+    });
+    await settle();
+    await engine.stop();
+
+    expect(remoteText(server, "Docs/x.md")).toBe("1");
+    expect(remoteText(server, "docs/x.md")).toBe("2");
+    expect(existsSync(join(root, "docs", "x.md"))).toBe(false);
+    expect(readFileSync(join(root, "notes", "a.md"), "utf8")).toBe("a");
+    expect(readFileSync(join(root, "notes", "b.md"), "utf8")).toBe("b");
+  });
+
+  it("follows a rename on the server that only changes capitals", async () => {
+    const { server, root, engine, settle } = await setup({ "a.md": "same" });
+    await server.delete("a.md", 1);
+    server.seed("A.md", "same");
+    await settle();
+    await engine.stop();
+
+    expect(readdirSync(root).filter((n) => n !== ".treehouse")).toEqual(["A.md"]);
+    expect(readFileSync(join(root, "A.md"), "utf8")).toBe("same");
+    expect([...server.files.keys()]).toEqual(["A.md"]);
+  });
+
+  it("sends a rename here that only changes capitals", async () => {
+    const { server, root, watchers, engine, settle } = await setup({ "a.md": "same" });
+    renameSync(join(root, "a.md"), join(root, "A.md"));
+    watchers.at(-1)?.emit("unlink", join(root, "a.md"));
+    watchers.at(-1)?.emit("add", join(root, "A.md"));
+    await settle();
+    await engine.stop();
+
+    expect([...server.files.keys()]).toEqual(["A.md"]);
+    expect(remoteText(server, "A.md")).toBe("same");
+    expect(readdirSync(root).filter((n) => n !== ".treehouse")).toEqual(["A.md"]);
+  });
+});

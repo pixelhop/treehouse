@@ -5,13 +5,14 @@ import { type IndexMap, loadIndex, saveIndex } from "./index-store";
 import type { RemoteState } from "./reconcile";
 import {
   applyAction,
-  checkRootLiveness,
   dirIdentity,
   FOLDER_PROBLEM,
   FolderChangedError,
   type FolderProblem,
   folderProblem,
   maxFileBytes,
+  NAME_CLASH,
+  nameKey,
   reconcilePath,
   type SyncContext,
   type SyncNotice,
@@ -260,6 +261,12 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   let watchedDir: string | undefined;
   let watchGen = 0; // the current watcher, so an old one's late calls are ignored
   let problem: FolderProblem | undefined;
+  // Names the last full pass found two server files for that this folder can't
+  // tell apart (see NAME_CLASH), by the folder's own name comparison.
+  let clashes = new Set<string>();
+  // A path's event couldn't be judged alone (see applyHint): the next poll
+  // runs a full pass, which sees every name the server has.
+  let passWanted = false;
 
   // Reported folder state, deduped: onState fires only on an actual transition,
   // so an idle caught-up engine doesn't re-emit `synced` every poll.
@@ -289,14 +296,10 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     return now === undefined;
   }
 
-  /** The path still holds the directory the index describes. Two stats: cheap
-   * enough to ask before every batch and every path. */
+  /** The path still holds the directory the index describes, still linked to
+   * this workspace. A stat and a small read: cheap enough for every path. */
   function stillMine(): boolean {
-    return (
-      syncedDir !== undefined &&
-      checkRootLiveness(root) === "alive" &&
-      dirIdentity(root) === syncedDir
-    );
+    return syncedDir !== undefined && !folderProblem(root, cfg) && dirIdentity(root) === syncedDir;
   }
 
   /** In step: local changes can be applied as they come. */
@@ -334,17 +337,47 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     return true;
   }
 
-  async function applyHint(ctx: SyncContext, path: string, hint: Hint): Promise<void> {
+  // False when the path was left for a full pass instead.
+  async function applyHint(
+    ctx: SyncContext,
+    path: string,
+    hint: Hint,
+    namesake: (path: string) => boolean,
+  ): Promise<boolean> {
     if ("accessLost" in hint) {
       // Forced removal — bypass reconcile() so an unpushed local edit can't
       // resurrect a node we no longer have access to.
       await applyAction(ctx, path, { type: "accessLost" });
-      return;
+      return true;
+    }
+    // An event alone can't tell a rename that only changes capitals from a
+    // second file this folder can't hold, and acting on the wrong one
+    // overwrites or deletes the other. A full pass sees every server name. A
+    // local edit to a known clash stays here, as the pass would leave it.
+    if (namesake(path)) {
+      if ("local" in hint && clashes.has(nameKey(root)(path))) {
+        ctx.summary.failed.push({ path, reason: NAME_CLASH, standing: "clash" });
+        return true;
+      }
+      passWanted = true;
+      return false;
     }
     const known = index[path];
     const remote: RemoteState | undefined =
       "remote" in hint ? hint.remote : known ? { version: known.version } : undefined;
     await reconcilePath(ctx, path, remote);
+    return true;
+  }
+
+  /** Whether a path shares its name here with another known path, or a known clash. */
+  function namesakes(): (path: string) => boolean {
+    const key = nameKey(root);
+    const known = new Map<string, number>();
+    for (const p of Object.keys(index)) known.set(key(p), (known.get(key(p)) ?? 0) + 1);
+    return (path) => {
+      const k = key(path);
+      return clashes.has(k) || (known.get(k) ?? 0) > (index[path] ? 1 : 0);
+    };
   }
 
   // Drain the coalescing queue to empty, then persist the index once. Newly
@@ -373,14 +406,24 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // drain (so successful paths still flush), then report + rethrow below.
     let authFailure: AuthError | undefined;
 
+    const namesake = namesakes();
     // False when the folder stopped being this one during the path.
     const reconcileOne = async (path: string, hint: Hint): Promise<boolean> => {
       try {
-        await applyHint(ctx, path, hint);
+        if (!(await applyHint(ctx, path, hint, namesake))) return true;
         indexDirty = true;
-        // A `local` hint knows nothing of the remote side, so for a path whose
-        // download failed it is a no-op, not a success; a full pass clears it.
-        if (!("local" in hint)) noteSuccess(path);
+        // Some paths end without throwing but unapplied: changed during the
+        // download, say. They hold the cursor like a throw does, unless they
+        // are standing conditions that no retry changes.
+        const failed = ctx.summary.failed.findLast((f) => f.path === path);
+        if (failed) {
+          if (!failed.standing) failures += 1;
+          noteFailure(path, failed.reason);
+        } else if (!("local" in hint)) {
+          // A `local` hint knows nothing of the remote side, so for a path whose
+          // download failed it is a no-op, not a success; a full pass clears it.
+          noteSuccess(path);
+        }
       } catch (e) {
         if (e instanceof FolderChangedError) return false;
         failures += 1;
@@ -404,19 +447,25 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     // A typed auth failure is terminal, so it must not be papered over by the
     // `synced` report below. Report it here (covering the watcher drain, which
     // has no poll-loop wrapper) and rethrow so the poll path leaves the cursor
-    // put and backs off instead of advancing over events it never applied.
-    if (authFailure) {
-      report({
-        state: "auth-lost",
-        reason: "sign-in required — the workspace key was revoked or expired",
-      });
-      throw authFailure;
-    }
+    // put and backs off instead of advancing over events it never applied. It
+    // goes first even when the folder also went: only signing in again fixes it.
+    if (authFailure) failAuth(authFailure);
+    // Cut short by the folder: its error stands, or the catch-up that follows
+    // says how things are. Saying synced here would be wrong either way.
+    if (!kept) return failures;
     // Transfer done: settle back to idle. A non-auth failure leaves the drain to
     // be retried, but the folder is still "synced" from the user's view (the
     // poller's own error reporting owns the transient unhappy paths).
     report({ state: "synced" });
     return failures;
+  }
+
+  function failAuth(e: AuthError): never {
+    report({
+      state: "auth-lost",
+      reason: "sign-in required — the workspace key was revoked or expired",
+    });
+    throw e;
   }
 
   // Apply the queue in bounded-parallel batches so a bulk change (deleting a
@@ -506,11 +555,13 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     logOversize(summary);
     reportReadOnly(summary);
     logFailures(summary);
+    const key = nameKey(root);
+    clashes = new Set(summary.failed.filter((f) => f.standing === "clash").map((f) => key(f.path)));
     // Retry the paths that failed on the next poll rather than waiting for the
     // 5-minute safety net. A `local` hint makes the drain re-derive both sides
     // (disk scan + the now-persisted baseline) rather than trusting a stale
-    // remote version from this pass.
-    for (const f of summary.failed) enqueue(f.path, { local: true });
+    // remote version from this pass. Not standing ones: no retry changes them.
+    for (const f of summary.failed) if (!f.standing) enqueue(f.path, { local: true });
     return summary;
   }
 
@@ -536,7 +587,9 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     const summary = await fullSync();
     if (summary.rootLost || stopped || dirIdentity(root) !== dir) return undefined;
     syncedDir = dir;
-    const replay = !first && summary.failed.length > 0 && headBefore - cursor < PAGE_LIMIT;
+    passWanted = false;
+    const retrying = summary.failed.some((f) => !f.standing);
+    const replay = !first && retrying && headBefore - cursor < PAGE_LIMIT;
     if (!replay) cursor = Math.max(cursor, headBefore);
     saveCursor(root, cursor);
     return summary;
@@ -660,7 +713,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   async function pollBody(): Promise<PollResult> {
     // Catch up first with a folder that came back or was replaced; until that
     // succeeds nothing local is applied to it.
-    if (!inStep() && !(await fullPass())) return IDLE;
+    if ((passWanted || !inStep()) && !(await fullPass())) return IDLE;
     const { changes, head, nextSeq } = await api.changes(cursor, PAGE_LIMIT);
     const { applied, regainedAccess } = queueChanges(changes);
     const failures = await drainPending(); // applies + flushes index BEFORE the cursor advances

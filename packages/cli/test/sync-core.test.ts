@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  renameSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -14,7 +16,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { collect, once } from "../src/streams";
 import type { ApiClient } from "../src/api-client";
 import type { IndexMap } from "../src/index-store";
-import { reconcilePath, scanLocal, type SyncContext, type SyncSummary } from "../src/sync-core";
+import {
+  dirIdentity,
+  reconcilePath,
+  scanLocal,
+  type SyncContext,
+  type SyncSummary,
+} from "../src/sync-core";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const tmp = () => mkdtempSync(join(tmpdir(), "th-core-"));
@@ -512,5 +520,46 @@ describe("streaming large files", () => {
     const entry = scanLocal(root, {}).get("clip.mov");
     expect(entry?.hash).toBe(shaBytes(content));
     expect(entry && "bytes" in entry).toBe(false);
+  });
+});
+// Second review of PR #29: a download that finds the file gone on the server.
+describe("a pull whose file was deleted on the server meanwhile", () => {
+  it("keeps an edit made while the request ran", async () => {
+    const root = tmp();
+    writeFileSync(join(root, "d.md"), "base");
+    const { ctx, api, summary } = ctxFor(root, {
+      "d.md": unchangedBaseline(root, "d.md", "base", 1),
+    });
+    api.set("d.md", "remote v2", 2);
+    api.get = () => {
+      writeFileSync(join(root, "d.md"), "EDIT made during the request");
+      return Promise.resolve(null);
+    };
+
+    await reconcilePath(ctx, "d.md", { version: 2 });
+
+    expect(readFileSync(join(root, "d.md"), "utf8")).toBe("EDIT made during the request");
+    expect(summary.deleted).not.toContain("d.md");
+  });
+
+  it("deletes nothing in a different folder put in this one's place", async () => {
+    const base = tmp();
+    const root = join(base, "Synced");
+    mkdirSync(root);
+    writeFileSync(join(root, "d.md"), "base");
+    const { ctx, api } = ctxFor(root, { "d.md": unchangedBaseline(root, "d.md", "base", 1) });
+    const dir = dirIdentity(root);
+    ctx.stillMine = () => dirIdentity(root) === dir;
+    api.set("d.md", "remote v2", 2);
+    api.get = () => {
+      renameSync(root, join(base, "Mine"));
+      mkdirSync(root);
+      writeFileSync(join(root, "d.md"), "theirs");
+      return Promise.resolve(null);
+    };
+
+    await reconcilePath(ctx, "d.md", { version: 2 }).catch(() => {});
+
+    expect(readFileSync(join(root, "d.md"), "utf8")).toBe("theirs");
   });
 });
