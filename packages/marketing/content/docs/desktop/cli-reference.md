@@ -110,7 +110,7 @@ Autostart uses a launchd agent on macOS and a `systemd --user` unit on Linux (or
 | `TREEHOUSE_BIN_DIR`                 | Where the install script puts the binary. Default `~/.local/bin`.                         |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Linux app and log directory bases                                                         |
 
-With `TREEHOUSE_API_BASE`, `TREEHOUSE_API_KEY` and `TREEHOUSE_WORKSPACE_ID` all set, `treehouse sync` works in a folder that has no config file, without `login`.
+The first three override the folder's config but don't replace it: `treehouse sync` refuses a folder that has no `.treehouse/config.json`, which `treehouse login` creates.
 
 ## What isn't synced
 

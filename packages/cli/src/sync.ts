@@ -73,11 +73,12 @@ function decideAll(
     const action = reconcile(localStateOf(localEntry), remote.get(path), index[path]);
     return { path, localEntry, action };
   });
-  // Removals first: a rename that only changes capitals is a removal and a
-  // new file, and the new one can only be written once the old one is gone.
-  decisions.sort(
-    (a, b) => Number(!REMOVALS.has(a.action.type)) - Number(!REMOVALS.has(b.action.type)),
-  );
+  // A rename that only changes capitals is a removal and a new file, and the
+  // new one can only be written once the old one is gone. Only those go first:
+  // after any other rename the new files are better up before the old ones go.
+  const shared = nameClashes(root, paths);
+  const goesFirst = (d: Decision) => REMOVALS.has(d.action.type) && shared(d.path);
+  decisions.sort((a, b) => Number(goesFirst(b)) - Number(goesFirst(a)));
 
   const deletions = decisions.filter((d) => d.action.type === "deleteLocal");
   if (remote.size === 0 || deletions.length >= MASS_DELETE_LIMIT) {
@@ -91,11 +92,11 @@ function decideAll(
 
 const REMOVALS = new Set<Action["type"]>(["deleteLocal", "pushDelete", "dropIndex"]);
 
-/** Whether a path names the same file here as another the server holds. */
-function nameClashes(root: string, remote: Iterable<string>): (path: string) => boolean {
+/** Whether a path names the same file here as another one in `known`. */
+function nameClashes(root: string, known: Iterable<string>): (path: string) => boolean {
   const key = nameKey(root);
   const seen = new Map<string, number>();
-  for (const p of remote) seen.set(key(p), (seen.get(key(p)) ?? 0) + 1);
+  for (const p of known) seen.set(key(p), (seen.get(key(p)) ?? 0) + 1);
   return (path) => (seen.get(key(path)) ?? 0) > 1;
 }
 
