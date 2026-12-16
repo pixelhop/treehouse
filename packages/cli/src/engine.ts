@@ -347,7 +347,7 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     ctx: SyncContext,
     path: string,
     hint: Hint,
-    namesake: (path: string) => boolean,
+    namesake: (path: string, removed: boolean) => boolean,
   ): Promise<boolean> {
     if ("accessLost" in hint) {
       // Forced removal — bypass reconcile() so an unpushed local edit can't
@@ -357,13 +357,15 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
     }
     // An event alone can't tell a rename that only changes capitals from a
     // second file this folder can't hold, and acting on the wrong one
-    // overwrites or deletes the other. A full pass sees every server name. A
-    // local edit to a known clash stays here, as the pass would leave it.
-    if (namesake(path)) {
-      if ("local" in hint && clashes.has(nameKey(root)(path))) {
-        ctx.summary.failed.push({ path, reason: NAME_CLASH, standing: "clash" });
-        return true;
-      }
+    // overwrites or deletes the other. A full pass sees every server name. But
+    // an edit to a known clash stays here, as the pass would leave it: only a
+    // removal on the server can end one.
+    const removed = "remote" in hint && !hint.remote;
+    if (!removed && clashes.has(nameKey(root)(path))) {
+      ctx.summary.failed.push({ path, reason: NAME_CLASH, standing: "clash" });
+      return true;
+    }
+    if (namesake(path, removed)) {
       passWanted = true;
       return false;
     }
@@ -375,13 +377,17 @@ export function createEngine(root: string, cfg: Config, opts: EngineOptions = {}
   }
 
   /** Whether a path shares its name here with another known path, or a known clash. */
-  function namesakes(): (path: string) => boolean {
+  function namesakes(): (path: string, removed: boolean) => boolean {
     const key = nameKey(root);
     const known = new Map<string, number>();
     for (const p of Object.keys(index)) known.set(key(p), (known.get(key(p)) ?? 0) + 1);
-    return (path) => {
+    return (path, removed) => {
       const k = key(path);
-      return clashes.has(k) || (known.get(k) ?? 0) > (index[path] ? 1 : 0);
+      if (clashes.has(k)) return true;
+      // A removal of a name this folder doesn't hold (one replayed after the
+      // pass dealt with it) touches nothing: the scan reads the exact name.
+      if (removed && !index[path]) return false;
+      return (known.get(k) ?? 0) > (index[path] ? 1 : 0);
     };
   }
 

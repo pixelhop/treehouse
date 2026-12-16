@@ -2178,4 +2178,79 @@ describe.runIf(caseInsensitiveTmp)("names that differ only in capital letters", 
     expect(remoteText(server, "A.md")).toBe("same");
     expect(readdirSync(root).filter((n) => n !== ".treehouse")).toEqual(["A.md"]);
   });
+
+  it("keeps an edit made with a rename here when the server's copy changed too", async () => {
+    const { server, root, watchers, engine, settle } = await setup({ "a.md": "base" });
+    renameSync(join(root, "a.md"), join(root, "A.md"));
+    writeFileSync(join(root, "A.md"), "edited here");
+    const del = server.delete.bind(server);
+    server.delete = (path, base) => {
+      server.delete = del;
+      server.seed("a.md", "edited there", 2); // lands just before the delete does
+      return del(path, base);
+    };
+    watchers.at(-1)?.emit("add", join(root, "A.md")); // a full pass judges both names
+    await settle();
+    await engine.stop();
+
+    const everywhere = [...server.files.keys()].map((p) => remoteText(server, p));
+    expect(readFileSync(join(root, "A.md"), "utf8")).toBe("edited here");
+    expect(everywhere).toContain("edited there");
+  });
+
+  it("survives a folder's rename made while it was off, however many files it holds", async () => {
+    const names = Array.from({ length: 30 }, (_, i) => `${i}.md`);
+    const { server, root, engine } = await setup(
+      Object.fromEntries(names.map((n) => [`Docs/${n}`, n])),
+    );
+    await engine.stop();
+    for (const n of names) {
+      await server.delete(`Docs/${n}`, 1);
+      server.seed(`docs/${n}`, n);
+    }
+    const passes = [];
+    for (let i = 0; i < 3; i++) passes.push(await runSync(root, cfg, server.asApi()));
+
+    // The folder on disk keeps its capitals, so its name wins; every file is
+    // there once, under one name, and it stays that way.
+    const held = [...server.files.keys()].sort();
+    expect(held).toEqual(names.map((n) => `Docs/${n}`).sort());
+    expect(held.map((p) => remoteText(server, p))).toEqual(held.map((p) => p.slice(5)));
+    expect(passes.at(-1)).toMatchObject({ failed: [], pushed: [], pulled: [], deleted: [] });
+    expect(readdirSync(join(root, "docs")).sort()).toEqual([...names].sort());
+  });
+
+  it("doesn't run a full pass for every change to a file it leaves alone", async () => {
+    const { server, root, engine, settle } = await setup({ "a.md": "lower", "A.md": "UPPER" });
+    await settle();
+    const lists = server.listCalls;
+    server.failGetAlways.add("bad.md"); // holds the feed, so it is replayed
+    server.seed("bad.md", "x");
+    for (let i = 0; i < 8; i++) {
+      server.seed("a.md", `lower ${i}`);
+      await engine.pollOnce();
+    }
+    const during = server.listCalls - lists;
+    server.failGetAlways.clear();
+    await server.delete("A.md", 1); // no longer a clash
+    await settle();
+    await engine.stop();
+
+    expect(during).toBe(0);
+    expect(readFileSync(join(root, "a.md"), "utf8")).toBe("lower 7");
+  });
+
+  it("runs one full pass for a rename that is replayed, not one each time", async () => {
+    const { server, root, engine } = await setup({ "a.md": "same" });
+    server.failGetAlways.add("bad.md");
+    server.seed("bad.md", "x");
+    await server.delete("a.md", 1);
+    server.seed("A.md", "same");
+    const lists = server.listCalls;
+    for (let i = 0; i < 8; i++) await engine.pollOnce();
+    await engine.stop();
+
+    expect(server.listCalls - lists).toBe(1);
+    expect(readdirSync(root).filter((n) => n !== ".treehouse")).toEqual(["A.md"]);
+  });
 });

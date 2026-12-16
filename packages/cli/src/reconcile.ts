@@ -53,16 +53,22 @@ export function reconcile(
   // carried on past a delete). The baseline then describes neither side, so an
   // edit here goes up as a new file, which the server keeps as a conflicted
   // copy: pushed on base v1 it would be accepted, over bytes never seen here.
-  if (
-    remote?.version === index.version &&
-    remote.hash !== undefined &&
-    remote.hash !== index.hash
-  ) {
+  if (recreated(remote, index)) {
     return local && local.hash !== index.hash
       ? { type: "create", onRemote: true }
       : { type: "pull" };
   }
   return sinceBaseline(local, remote, index);
+}
+
+/** The server holds other bytes under the very version this baseline records. */
+export function recreated(remote: RemoteState | undefined, index: IndexEntry | undefined): boolean {
+  return (
+    index !== undefined &&
+    remote?.version === index.version &&
+    remote.hash !== undefined &&
+    remote.hash !== index.hash
+  );
 }
 
 // No baseline: the path is new to sync on one or both sides.

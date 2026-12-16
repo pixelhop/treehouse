@@ -872,12 +872,14 @@ async function keepBothVersions(
 /** Propagate a local delete and record what happened. */
 async function pushDeletion(ctx: SyncContext, path: string, baseVersion: number): Promise<void> {
   const { root, api, index, summary } = ctx;
+  // A file is only ever brought back into a hole: if the path has come back
+  // since, or is now the same name in other capitals, what is there is new
+  // work, and the next pass reconciles it.
+  const stillAbsent = () => !existsSync(absOf(root, path));
   const r = await api.delete(path, baseVersion);
   if (typeof r === "object") {
     // Refused: bring the file back rather than leave a hole the next pass
-    // would try to delete again. Only into a hole: if the path has come back
-    // since, it's new work, and the next pass reconciles it as an edit.
-    const stillAbsent = () => !existsSync(absOf(root, path));
+    // would try to delete again.
     const restored = await adoptWinner(ctx, path, true, stillAbsent);
     if (restored && index[path] && !isKeepFile(path)) {
       summary.readOnly.push({ path, outcome: "restored", reason: r.refused });
@@ -885,10 +887,11 @@ async function pushDeletion(ctx: SyncContext, path: string, baseVersion: number)
   } else if (r === "ok" || r === "not_found") {
     delete index[path];
     note(summary.deleted, path);
-  } else {
+  } else if (await adoptWinner(ctx, path, true, stillAbsent)) {
     // Remote changed under us -> the edit wins, resurrect locally.
-    await adoptWinner(ctx, path);
     note(summary.pulled, path);
+  } else {
+    summary.failed.push({ path, reason: "changed here and on the server — will retry" });
   }
 }
 

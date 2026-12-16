@@ -1,7 +1,7 @@
 import { ApiClient, AuthError } from "./api-client";
 import type { Config } from "./config";
 import { loadIndex, saveIndex } from "./index-store";
-import { type Action, reconcile, type RemoteState } from "./reconcile";
+import { type Action, reconcile, recreated, type RemoteState } from "./reconcile";
 import {
   applyAction,
   dirIdentity,
@@ -71,6 +71,10 @@ function decideAll(
       return { path, localEntry, action: { type: "noop" } };
     }
     const action = reconcile(localStateOf(localEntry), remote.get(path), index[path]);
+    // That baseline is about bytes the server no longer has. Dropped now, so
+    // nothing later (a retry, a file edited during its download) trusts its
+    // version, which the server would accept, and replaces or deletes the new.
+    if (recreated(remote.get(path), index[path])) delete index[path];
     return { path, localEntry, action };
   });
   // A rename that only changes capitals is a removal and a new file, and the
@@ -80,7 +84,13 @@ function decideAll(
   const goesFirst = (d: Decision) => REMOVALS.has(d.action.type) && shared(d.path);
   decisions.sort((a, b) => Number(goesFirst(b)) - Number(goesFirst(a)));
 
-  const deletions = decisions.filter((d) => d.action.type === "deleteLocal");
+  // Not a file the server only renamed in capitals (a whole folder, perhaps):
+  // it isn't gone, and uploading its old name again would make the two clash.
+  const key = nameKey(root);
+  const held = new Set([...remote.keys()].map(key));
+  const deletions = decisions.filter(
+    (d) => d.action.type === "deleteLocal" && !held.has(key(d.path)),
+  );
   if (remote.size === 0 || deletions.length >= MASS_DELETE_LIMIT) {
     for (const d of deletions) {
       d.action = { type: "create" }; // keep local as the source of truth

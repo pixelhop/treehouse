@@ -638,4 +638,46 @@ describe("a file recreated on the server under a version the folder knows", () =
 
     expect(readFileSync(join(root, "a.md"), "utf8")).toBe("old");
   });
+
+  // A step lands while the new bytes are on their way down.
+  const duringDownload = (api: ApiClient, act: () => void): ApiClient => {
+    const get = api.get.bind(api);
+    api.get = async (path: string) => {
+      const got = await get(path);
+      act();
+      return got;
+    };
+    return api;
+  };
+
+  it("keeps both when the old copy is edited during that download", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "old" });
+    const files: Record<string, { text: string; version: number }> = {
+      "a.md": { text: "recreated", version: 1 },
+    };
+    const edit = () => writeFileSync(join(root, "a.md"), "edited here");
+
+    await runSync(root, cfg, duringDownload(casApi(files), edit));
+    await runSync(root, cfg, casApi(files));
+
+    expect(files["a.md"]?.text).toBe("recreated");
+    expect(files["conflicted copy - a.md"]?.text).toBe("edited here");
+  });
+
+  it("doesn't delete the new file when the old copy is removed during that download", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "old" });
+    const files = { "a.md": { text: "recreated", version: 1 } };
+    const api = duringDownload(casApi(files), () => rmSync(join(root, "a.md"), { force: true }));
+    const deleted: string[] = [];
+    api.delete = ((path: string) => {
+      deleted.push(path);
+      return Promise.resolve("ok" as const);
+    }) as never;
+
+    await runSync(root, cfg, api);
+
+    expect(deleted).toEqual([]);
+  });
 });
