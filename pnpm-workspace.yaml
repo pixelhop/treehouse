@@ -37,9 +37,9 @@ allowBuilds:
   vue-demi: false
 
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vitest: 5.0.5
-  vite-plus: 1.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vitest: 5.1.1
+  vite-plus: 1.8.0
 
 # Vite+ ships its own Vite and Vitest builds; force every consumer onto them.
 overrides:
