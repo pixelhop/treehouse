@@ -47,4 +47,11 @@ describe("authTransport", () => {
     await t.customFetchImpl!("https://elsewhere.example/x");
     expect(fake).toHaveBeenCalledWith("https://elsewhere.example/x", undefined);
   });
+
+  it("does not mistake a host that only starts like the placeholder for it", async () => {
+    const fake = vi.fn(async () => new Response("{}"));
+    const t = authTransport("treehouse-app://app", fake as unknown as typeof fetch);
+    await t.customFetchImpl!(`${t.baseURL}.elsewhere.example/x`);
+    expect(fake).toHaveBeenCalledWith(`${t.baseURL}.elsewhere.example/x`, undefined);
+  });
 });
