@@ -202,7 +202,9 @@ export interface FileService {
     // also needs the ACL rows (e.g. the /list route builds `privatePaths`);
     // omit and the service fetches them itself.
     acls?: AclRow[],
-  ): Promise<{ path: string; size: number; contentType: string; version: number }[]>;
+  ): Promise<
+    { path: string; size: number; contentType: string; version: number; contentHash: string }[]
+  >;
   // Same ACL filtering as `list`, but selects only `path`. Search scores a whole
   // workspace's paths per request and needs nothing else; `list`'s wider
   // projection is fixed in this interface and has eight call sites, so a
@@ -923,7 +925,7 @@ export function useFileService(): FileService {
           workspaceId,
           ...(normalizedPrefix ? { path: { startsWith: normalizedPrefix } } : {}),
         },
-        select: { path: true, size: true, contentType: true, version: true },
+        select: { path: true, size: true, contentType: true, version: true, contentHash: true },
         orderBy: { path: "asc" },
       });
       if (viewer === "trusted") return nodes;

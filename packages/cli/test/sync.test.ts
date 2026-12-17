@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -137,6 +138,9 @@ describe("runSync mass-delete guard", () => {
     const root = tmp();
     seedSyncedFolder(root, { "a.md": "A" }); // baseline stamped with workspace "w"
     const otherWs: Config = { ...cfg, workspaceId: "different" };
+    // Connected again to another workspace: its config says so, the index
+    // left behind is still the old workspace's.
+    writeFileSync(join(root, ".treehouse", "config.json"), JSON.stringify(otherWs));
     const { api, deletes, puts } = fakeApi();
 
     const s = await runSync(root, otherWs, api);
@@ -511,5 +515,169 @@ describe("runSync scan-failure safety", () => {
     expect(s.rootLost).toBe("unreadable");
     expect(deletes).toEqual([]);
     expect(s.deleted).toEqual([]);
+  });
+});
+// Second review of PR #29.
+describe("a full pass acts on what is there when it acts", () => {
+  it("doesn't delete a file edited after the scan decided to", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "x.md": "X", "keep.md": "K" });
+    const { api, deletes, remote } = fakeApi({
+      "keep.md": { bytes: Buffer.from("K"), version: 1 },
+    });
+    const list = api.list.bind(api);
+    api.list = () => {
+      writeFileSync(join(root, "x.md"), "EDITED after the scan");
+      return list();
+    };
+
+    const s = await runSync(root, cfg, api);
+
+    expect(readFileSync(join(root, "x.md"), "utf8")).toBe("EDITED after the scan");
+    expect(s.deleted).not.toContain("x.md");
+    expect(deletes).toEqual([]);
+    expect(Buffer.from(remote["x.md"]?.bytes ?? []).toString()).toBe("EDITED after the scan");
+  });
+
+  it("stops when the folder is linked to another workspace part-way", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "A" });
+    writeFileSync(join(root, "new.md"), "N");
+    const { api, puts, deletes } = fakeApi({ "a.md": { bytes: Buffer.from("A"), version: 1 } });
+    const list = api.list.bind(api);
+    api.list = () => {
+      writeFileSync(
+        join(root, ".treehouse", "config.json"),
+        JSON.stringify({ ...cfg, workspaceId: "someone-else" }),
+      );
+      return list();
+    };
+
+    const s = await runSync(root, cfg, api);
+
+    expect(puts).toEqual([]);
+    expect(deletes).toEqual([]);
+    expect(s.rootLost).toBe("foreign");
+  });
+});
+
+// Second review of PR #29, G: a file deleted and recreated on the server under
+// a version number this folder's baseline already holds, as history from
+// before versions carried on past a delete does.
+describe("a file recreated on the server under a version the folder knows", () => {
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+  // CAS like the server: a create on an existing path, or a stale base, loses
+  // and keeps its bytes as a conflicted copy.
+  function casApi(files: Record<string, { text: string; version: number }>, withHash = true) {
+    const api = {
+      list: () =>
+        Promise.resolve(
+          Object.entries(files).map(([path, f]) => ({
+            path,
+            version: f.version,
+            size: f.text.length,
+            contentType: "text/plain",
+            ...(withHash ? { hash: sha(f.text) } : {}),
+          })),
+        ),
+      get: (path: string) => {
+        const f = files[path];
+        return Promise.resolve(f ? { body: once(Buffer.from(f.text)), version: f.version } : null);
+      },
+      put: (path: string, bytes: Uint8Array, opts: { create: true } | { baseVersion: number }) => {
+        const text = Buffer.from(bytes).toString();
+        const cur = files[path];
+        if (cur && ("create" in opts || cur.version !== opts.baseVersion)) {
+          const copy = `conflicted copy - ${path}`;
+          files[copy] = { text, version: 1 };
+          return Promise.resolve({
+            ok: false as const,
+            conflict: true as const,
+            currentVersion: cur.version,
+            conflictCopyPath: copy,
+          });
+        }
+        files[path] = { text, version: (cur?.version ?? 0) + 1 };
+        return Promise.resolve({ ok: true as const, version: files[path].version });
+      },
+      delete: () => Promise.resolve("ok" as const),
+    };
+    return api as unknown as ApiClient;
+  }
+
+  it("downloads the new bytes over an unchanged copy", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "old" });
+    const files = { "a.md": { text: "recreated", version: 1 } };
+
+    await runSync(root, cfg, casApi(files));
+
+    expect(readFileSync(join(root, "a.md"), "utf8")).toBe("recreated");
+  });
+
+  it("keeps an edit made on the old bytes as a conflicted copy, not over the new ones", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "old" });
+    writeFileSync(join(root, "a.md"), "edited here");
+    const files: Record<string, { text: string; version: number }> = {
+      "a.md": { text: "recreated", version: 1 },
+    };
+
+    await runSync(root, cfg, casApi(files));
+
+    expect(files["a.md"]?.text).toBe("recreated");
+    expect(files["conflicted copy - a.md"]?.text).toBe("edited here");
+  });
+
+  it("behaves as before against a server that doesn't send hashes", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "old" });
+    const files = { "a.md": { text: "recreated", version: 1 } };
+
+    await runSync(root, cfg, casApi(files, false));
+
+    expect(readFileSync(join(root, "a.md"), "utf8")).toBe("old");
+  });
+
+  // A step lands while the new bytes are on their way down.
+  const duringDownload = (api: ApiClient, act: () => void): ApiClient => {
+    const get = api.get.bind(api);
+    api.get = async (path: string) => {
+      const got = await get(path);
+      act();
+      return got;
+    };
+    return api;
+  };
+
+  it("keeps both when the old copy is edited during that download", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "old" });
+    const files: Record<string, { text: string; version: number }> = {
+      "a.md": { text: "recreated", version: 1 },
+    };
+    const edit = () => writeFileSync(join(root, "a.md"), "edited here");
+
+    await runSync(root, cfg, duringDownload(casApi(files), edit));
+    await runSync(root, cfg, casApi(files));
+
+    expect(files["a.md"]?.text).toBe("recreated");
+    expect(files["conflicted copy - a.md"]?.text).toBe("edited here");
+  });
+
+  it("doesn't delete the new file when the old copy is removed during that download", async () => {
+    const root = tmp();
+    seedSyncedFolder(root, { "a.md": "old" });
+    const files = { "a.md": { text: "recreated", version: 1 } };
+    const api = duringDownload(casApi(files), () => rmSync(join(root, "a.md"), { force: true }));
+    const deleted: string[] = [];
+    api.delete = ((path: string) => {
+      deleted.push(path);
+      return Promise.resolve("ok" as const);
+    }) as never;
+
+    await runSync(root, cfg, api);
+
+    expect(deleted).toEqual([]);
   });
 });

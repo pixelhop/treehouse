@@ -10,19 +10,46 @@ export interface Config {
   keyId?: string;
 }
 
+const MISSING =
+  "Missing config. Set TREEHOUSE_API_BASE, TREEHOUSE_API_KEY, TREEHOUSE_WORKSPACE_ID " +
+  "or create .treehouse/config.json with { apiBase, apiKey, workspaceId }.";
+
+// The daemon runs without a terminal, so this is what the app shows when macOS
+// hasn't granted it the folder (Desktop, Documents, a removable drive…).
+const NOT_ALLOWED =
+  process.platform === "darwin"
+    ? "Treehouse isn't allowed to read this folder. Allow it in System Settings > Privacy & Security > Files & Folders."
+    : "Treehouse isn't allowed to read this folder. Check the folder's permissions.";
+
+/** Why the config file couldn't be used, or undefined when it simply isn't there. */
+function readProblem(e: unknown): string | undefined {
+  const code = (e as NodeJS.ErrnoException).code;
+  if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+  if (code === "EPERM" || code === "EACCES") return NOT_ALLOWED;
+  // A fixed text: the parser's message quotes the file, and so can quote the key.
+  return "This folder's .treehouse/config.json can't be read: it is damaged. Connect the folder again to repair it.";
+}
+
 /**
  * Resolve config from `<root>/.treehouse/config.json` with env-var overrides
  * (TREEHOUSE_API_BASE / TREEHOUSE_API_KEY / TREEHOUSE_WORKSPACE_ID). The key is
- * a workspace-scoped API key minted in the web app.
+ * a workspace-scoped API key minted in the web app. Throws when the result is
+ * incomplete, saying whether the file is absent, not allowed, or damaged.
  */
 export function loadConfig(root: string): Config {
   let file: Partial<Config> = {};
+  // Not fatal by itself: env vars may supply everything.
+  let problem: string | undefined;
   try {
-    file = JSON.parse(
+    const parsed: unknown = JSON.parse(
       readFileSync(join(root, ".treehouse", "config.json"), "utf8"),
-    ) as Partial<Config>;
-  } catch {
-    // no config file is fine if env vars are set
+    );
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("not a JSON object");
+    }
+    file = parsed as Partial<Config>;
+  } catch (e) {
+    problem = readProblem(e);
   }
 
   const apiBase = process.env.TREEHOUSE_API_BASE ?? file.apiBase;
@@ -30,10 +57,7 @@ export function loadConfig(root: string): Config {
   const workspaceId = process.env.TREEHOUSE_WORKSPACE_ID ?? file.workspaceId;
 
   if (!apiBase || !apiKey || !workspaceId) {
-    throw new Error(
-      "Missing config. Set TREEHOUSE_API_BASE, TREEHOUSE_API_KEY, TREEHOUSE_WORKSPACE_ID " +
-        "or create .treehouse/config.json with { apiBase, apiKey, workspaceId }.",
-    );
+    throw new Error(problem ?? MISSING);
   }
   // Carry the revocation handle through only when the effective key is the one
   // the file recorded it for. If TREEHOUSE_API_KEY overrode the secret, the

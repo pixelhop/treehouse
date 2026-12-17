@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { lastLines, statusBadge } from "../src/commands";
+import { lastLines, statusBadge, syncReport } from "../src/commands";
 import type { DirStatus } from "../src/daemon";
 
 // `treehouse status` badge rendering (U2). Pure mapping, so it's exercised
@@ -42,5 +42,29 @@ describe("lastLines", () => {
     expect(lastLines("", 10)).toBe("");
     expect(lastLines("\n\n", 10)).toBe("");
     expect(lastLines("a\nb\n", 0)).toBe("");
+  });
+});
+// Second review of PR #29: a refused pass printed "up to date" and exited 0.
+describe("syncReport", () => {
+  const empty = {
+    pulled: [],
+    pushed: [],
+    deleted: [],
+    conflicts: [],
+    refusedDeletes: [],
+    oversize: [],
+    readOnly: [],
+    failed: [],
+  };
+
+  it("says why a refused pass did nothing, in the daemon's words, and fails", () => {
+    const r = syncReport({ ...empty, rootLost: "unreadable" });
+    expect(r.out.join("\n")).not.toMatch(/up to date/);
+    expect(r.err.join("\n")).toMatch(/folder unreadable \(permission denied\?\)/);
+    expect(r.ok).toBe(false);
+  });
+
+  it("still says up to date for a pass with nothing to do", () => {
+    expect(syncReport(empty)).toEqual({ out: ["up to date"], err: [], ok: true });
   });
 });

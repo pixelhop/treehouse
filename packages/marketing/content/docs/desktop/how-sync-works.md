@@ -23,6 +23,8 @@ While it runs, it:
 - checks the workspace for other people's changes about every 2 seconds;
 - does a full comparison of the folder and the workspace every 5 minutes, to catch anything missed, for example while your computer was asleep.
 
+When something goes wrong, such as no network or a file that won't download, it keeps trying, waiting a little longer each time, up to 30 seconds. Changes you make in the folder still upload as you save them.
+
 ## When two edits collide
 
 If a file changes in two places before sync can pass one change to the other, neither is thrown away. One version keeps the file's name and the other is saved beside it as a [conflicted copy](/docs/files/conflicted-copies), both in the workspace and in your folder. Compare them, keep what you want, and delete the copy.
@@ -33,7 +35,9 @@ An edit always beats a delete. If you edit a file on your computer while someone
 
 Sync is built so that a mistake on one computer can't wipe the workspace for everyone:
 
-- **If the folder goes missing**, because you moved it, renamed it or put it in the Bin, sync stops and reports an error instead of deleting everything from the workspace. Put the folder back and sync carries on by itself. To keep a folder somewhere else, move it with **Change Location…** from the menu bar icon, or `treehouse relocate` in the CLI.
+- **If the folder goes missing**, because you moved it, renamed it or put it in the Bin, sync stops and reports an error instead of deleting everything from the workspace, even if it was in the middle of syncing. Put the folder back and sync carries on by itself. To keep a folder somewhere else, move it with **Change Location…** from the menu bar icon, or `treehouse relocate` in the CLI.
+- **If a folder synced to another workspace takes its place**, sync pauses and uploads nothing from it. Put the original folder back, or connect the folder again to sync it with this workspace.
+- **If two files in the workspace have names that differ only in capital letters**, such as `notes.md` and `Notes.md`, a Mac keeps only one file of that name in a folder, so sync leaves both alone and doesn't download either. Each one is noted once in the sync log. Rename one of them in the web app and both sync.
 - **If a single pass would delete 25 or more files from your folder**, or the workspace suddenly looks empty, sync assumes something is wrong. It keeps your local files and uploads them again rather than deleting them.
 - **Every change is versioned.** Anything sync writes to the workspace can be [restored from history](/docs/files/version-history).
 

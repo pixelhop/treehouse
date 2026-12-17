@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -17,6 +18,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { contentTypeFor, isKeepFile } from "shared";
 import type { ApiClient, PutConflict, PutForbidden } from "./api-client";
+import { type Config, loadConfig } from "./config";
 import type { IndexMap } from "./index-store";
 import { type Action, type IndexEntry, reconcile, type RemoteState } from "./reconcile";
 import { type ByteStream, hashedFile, sha256OfFile } from "./streams";
@@ -166,6 +168,85 @@ export function rootAlive(root: string): boolean {
   return checkRootLiveness(root) === "alive";
 }
 
+/** Why the folder at a root can't be synced right now. */
+export type FolderProblem = Exclude<Liveness, "alive"> | "foreign";
+
+/** In words, for status, the app's menu and the log. */
+export const FOLDER_PROBLEM: Record<FolderProblem, string> = {
+  missing: "folder moved or deleted?",
+  unreadable: "folder unreadable (permission denied?)",
+  foreign:
+    "A folder from a different workspace is now in this folder's place, so sync is paused. " +
+    "Put the original folder back, or connect this folder again.",
+};
+
+/**
+ * Whether the folder at `root` is one this sync may touch: its marker is there
+ * and its config still names the same workspace on the same server. A changed
+ * key alone is the same folder (signing in again rewrites it). A folder linked
+ * to another workspace moved into the path is not, and syncing it would upload
+ * its files into this one.
+ */
+export function folderProblem(
+  root: string,
+  cfg: Pick<Config, "apiBase" | "workspaceId">,
+): FolderProblem | undefined {
+  const live = checkRootLiveness(root);
+  if (live !== "alive") return live;
+  let now: Config;
+  try {
+    now = loadConfig(root);
+  } catch {
+    return "unreadable";
+  }
+  return now.workspaceId === cfg.workspaceId && now.apiBase === cfg.apiBase ? undefined : "foreign";
+}
+
+/**
+ * How this folder compares names. On a case-insensitive volume (macOS by
+ * default) `a.md` and `A.md` are one file, so two remote files with such names
+ * can't both live here. Asked of the folder itself, by looking its marker up
+ * in other capitals, not of the platform. Accents are compared as one
+ * encoding wherever capitals are, and always on macOS, whose volumes do too.
+ */
+export function nameKey(root: string): (path: string) => string {
+  let insensitive = false;
+  try {
+    const marker = join(root, ".treehouse", "config.json");
+    insensitive = statSync(marker).ino === statSync(join(root, ".TREEHOUSE", "CONFIG.JSON")).ino;
+  } catch {
+    // Not found in other capitals: a case-sensitive volume.
+  }
+  if (insensitive) return (p) => p.normalize("NFC").toLowerCase();
+  return process.platform === "darwin" ? (p) => p.normalize("NFC") : (p) => p;
+}
+
+/** Why a path is left alone while the server holds another this folder can't tell from it. */
+export const NAME_CLASH =
+  "another file's name differs only in capital letters, and this computer can't keep both — left as it is";
+
+/** The directory at `root` (device and inode), so a different one at the same path shows. */
+export function dirIdentity(root: string): string | undefined {
+  try {
+    const st = statSync(root);
+    return `${st.dev}:${st.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The folder stopped being the one this pass started on (moved, deleted or
+ * replaced) while it ran. Whatever is left of the pass is abandoned: a file
+ * that looks deleted only looks so because the folder has gone.
+ */
+export class FolderChangedError extends Error {
+  constructor() {
+    super("the folder moved or changed during sync");
+    this.name = "FolderChangedError";
+  }
+}
+
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -215,14 +296,22 @@ export interface SyncSummary {
    * carries on past them and keeps their old baseline, so the next pass retries
    * exactly those paths instead of the whole workspace.
    */
-  failed: Array<{ path: string; reason: string }>;
+  failed: Array<{
+    path: string;
+    reason: string;
+    /**
+     * Not a failure that retrying fixes: a name clash, or a file that can't be
+     * read. Reported, but it doesn't hold the change feed or back the folder off.
+     */
+    standing?: "clash" | "unreadable";
+  }>;
   /**
    * Set when the scan was refused because the root failed its liveness check
    * (moved/trashed/unreadable). The pass did nothing — no scan, no propagation —
    * so a moved folder can never delete the team's files. Callers surface this as
    * a folder-error state instead of acting on the (empty) summary.
    */
-  rootLost?: Exclude<Liveness, "alive">;
+  rootLost?: FolderProblem;
 }
 
 // Client-side upload cap: a local file at or above this is skipped rather than
@@ -265,6 +354,16 @@ export interface SyncContext {
    * member is given write access. A changed file is offered immediately.
    */
   refusedCreates?: Map<string, string>;
+  /**
+   * Whether the root is still the folder this run started on. Checked before
+   * each path is decided and just before a download replaces a file; when it
+   * says no, the path is left alone and FolderChangedError is thrown.
+   */
+  stillMine?: () => boolean;
+}
+
+function assertMine(ctx: SyncContext): void {
+  if (ctx.stillMine && !ctx.stillMine()) throw new FolderChangedError();
 }
 
 function absOf(root: string, rel: string): string {
@@ -371,8 +470,25 @@ export function scanLocal(root: string, index: IndexMap): Map<string, ScanEntry>
  * one path without walking the whole tree.
  */
 export function scanLocalPath(root: string, rel: string, index: IndexMap): ScanEntry | undefined {
-  if (ignored(rel)) return undefined;
+  if (ignored(rel) || !onDiskAs(root, rel)) return undefined;
   return scanOne(absOf(root, rel), rel, index);
+}
+
+/**
+ * False when `rel` is found only because the volume ignores case: the file on
+ * disk is `A.md` and this asks for `a.md`. Then `rel` itself is absent, as the
+ * full scan, which reads the real names, also says.
+ */
+function onDiskAs(root: string, rel: string): boolean {
+  let real: string;
+  try {
+    real = relative(realpathSync.native(root), realpathSync.native(absOf(root, rel)));
+  } catch {
+    return true; // absent or unreadable: the stat that follows says which
+  }
+  real = real.split(sep).join("/");
+  const loose = (p: string) => p.normalize("NFC").toLowerCase();
+  return real === rel || loose(real) !== loose(rel); // a symlink resolves elsewhere: not a case variant
 }
 
 function writeAtomic(root: string, rel: string, bytes: Uint8Array): void {
@@ -509,6 +625,9 @@ async function pullInto(
   got: { body: ByteStream; version: number },
   stillOk?: () => boolean,
 ): Promise<boolean> {
+  // The download may have taken a while: don't create folders (the root
+  // itself, if it has gone) at a path that no longer holds this one.
+  assertMine(ctx);
   const written = await writeAtomicStream(ctx.root, path, got.body, stillOk);
   if (!written) return false;
   ctx.index[path] = baselineFromDisk(ctx.root, path, got.version, written);
@@ -753,12 +872,14 @@ async function keepBothVersions(
 /** Propagate a local delete and record what happened. */
 async function pushDeletion(ctx: SyncContext, path: string, baseVersion: number): Promise<void> {
   const { root, api, index, summary } = ctx;
+  // A file is only ever brought back into a hole: if the path has come back
+  // since, or is now the same name in other capitals, what is there is new
+  // work, and the next pass reconciles it.
+  const stillAbsent = () => !existsSync(absOf(root, path));
   const r = await api.delete(path, baseVersion);
   if (typeof r === "object") {
     // Refused: bring the file back rather than leave a hole the next pass
-    // would try to delete again. Only into a hole: if the path has come back
-    // since, it's new work, and the next pass reconciles it as an edit.
-    const stillAbsent = () => !existsSync(absOf(root, path));
+    // would try to delete again.
     const restored = await adoptWinner(ctx, path, true, stillAbsent);
     if (restored && index[path] && !isKeepFile(path)) {
       summary.readOnly.push({ path, outcome: "restored", reason: r.refused });
@@ -766,11 +887,74 @@ async function pushDeletion(ctx: SyncContext, path: string, baseVersion: number)
   } else if (r === "ok" || r === "not_found") {
     delete index[path];
     note(summary.deleted, path);
-  } else {
+  } else if (await adoptWinner(ctx, path, true, stillAbsent)) {
     // Remote changed under us -> the edit wins, resurrect locally.
-    await adoptWinner(ctx, path);
     note(summary.pulled, path);
+  } else {
+    summary.failed.push({ path, reason: "changed here and on the server — will retry" });
   }
+}
+
+/**
+ * Download over the local file the decision was made on. If that file changed
+ * while the download ran (an edit, a new file, a removal), it isn't replaced:
+ * the path is decided again against the downloaded version, which turns an
+ * edit into the usual conflict, both versions kept.
+ */
+async function pullOver(
+  ctx: SyncContext,
+  path: string,
+  got: { body: ByteStream; version: number },
+  local: ScanEntry | undefined,
+): Promise<void> {
+  if (await pullInto(ctx, path, got, () => asDecided(ctx, path, local))) {
+    note(ctx.summary.pulled, path);
+    return;
+  }
+  await redecide(ctx, path, { version: got.version }, "pull", "changed while downloading");
+}
+
+/**
+ * The path is as the decision about it saw it: the folder is still this one,
+ * and the file has the same mtime and size, or there is still none, under any
+ * capitals. A decision can be minutes old by the time it is carried out.
+ */
+function asDecided(ctx: SyncContext, path: string, local: ScanEntry | undefined): boolean {
+  if (ctx.stillMine && !ctx.stillMine()) return false;
+  let st: ReturnType<typeof statSync>;
+  try {
+    st = statSync(absOf(ctx.root, path));
+  } catch (e) {
+    return local === undefined && (e as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  return (
+    local !== undefined &&
+    st.mtimeMs === local.mtime &&
+    st.size === local.size &&
+    onDiskAs(ctx.root, path)
+  );
+}
+
+/**
+ * Decide a path again from what is on disk now, after what it was decided on
+ * changed. The same decision again is left to the next pass rather than
+ * looping here.
+ */
+async function redecide(
+  ctx: SyncContext,
+  path: string,
+  remote: RemoteState | undefined,
+  was: Action["type"],
+  why: string,
+): Promise<void> {
+  assertMine(ctx);
+  const now = scanLocalPath(ctx.root, path, ctx.index);
+  const action = now?.unreadable ? undefined : reconcile(localState(now), remote, ctx.index[path]);
+  if (!action || action.type === was) {
+    ctx.summary.failed.push({ path, reason: `${why} — will retry` });
+    return;
+  }
+  await applyAction(ctx, path, action, now);
 }
 
 /**
@@ -792,6 +976,10 @@ export async function applyAction(
       delete index[path];
       break;
     case "deleteLocal":
+      // An edit since the decision must win, as it would have if seen in time.
+      if (!asDecided(ctx, path, local)) {
+        return redecide(ctx, path, undefined, "deleteLocal", "changed before it could be removed");
+      }
       removeLocal(root, path);
       delete index[path];
       note(summary.deleted, path);
@@ -813,12 +1001,12 @@ export async function applyAction(
     case "pull": {
       const got = await api.get(path);
       if (got) {
-        await pullInto(ctx, path, got);
-        note(summary.pulled, path);
+        await pullOver(ctx, path, got, local);
       } else {
         // Remote was deleted between decision and get — re-decide with remote
-        // absent (so a locally-edited file resurrects instead of being deleted).
-        await applyAction(ctx, path, reconcile(localState(local), undefined, index[path]), local);
+        // absent (so a locally-edited file resurrects instead of being deleted),
+        // from the disk as it is now: the request may have taken a while.
+        await redecide(ctx, path, undefined, "pull", "deleted on the server while downloading");
       }
       break;
     }
@@ -839,6 +1027,9 @@ export async function applyAction(
 
 const localState = localStateOf;
 
+/** A file on disk that can't be read; retried by every full pass. */
+export const UNREADABLE = "could not be read — left untouched, will retry";
+
 /**
  * Reconcile a single path: gather its local (disk), remote (caller-supplied —
  * from the change-feed `version` hint or the full-list map), and index states,
@@ -853,12 +1044,16 @@ export async function reconcilePath(
   localEntry?: ScanEntry,
 ): Promise<void> {
   if (ignored(path)) return;
+  // Checked on both sides of the scan: a file that looks deleted must not be
+  // pushed as a delete unless the folder is still this one after looking.
+  assertMine(ctx);
   const local = localEntry ?? scanLocalPath(ctx.root, path, ctx.index);
+  assertMine(ctx);
   // Unreadable = unknown, and there is no safe action on an unknown local state
   // (see scanOne). Leave the path exactly as it is; the next event or full pass
   // picks it up once it can be read.
   if (local?.unreadable) {
-    ctx.summary.failed.push({ path, reason: "could not be read — left untouched, will retry" });
+    ctx.summary.failed.push({ path, reason: UNREADABLE, standing: "unreadable" });
     return;
   }
   await applyAction(ctx, path, reconcile(localState(local), remote, ctx.index[path]), local);
