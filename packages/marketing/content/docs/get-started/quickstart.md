@@ -3,7 +3,7 @@ title: Quickstart
 description: Create a workspace, sync it to your computer, connect an agent and let it set things up. About ten minutes.
 type: guide
 position: 2
-updated: 2026-11-23
+updated: 2026-12-16
 related:
   - /docs/get-started/set-up-with-an-agent
   - /docs/agents/connect/claude-code
@@ -73,8 +73,8 @@ A new workspace shows a **Let an agent set this up** card on its front page and 
 
 On the Seedling plan a workspace is just for you (and your agents). On [Grove or Forest](/docs/account/plans-and-limits):
 
-1. Open **Dashboard** from the account menu.
-2. Under **Invite someone to** your workspace, select **Create invite link**.
+1. Open **Members** from the account menu.
+2. Under **Invite people**, select **Create invite link**.
 3. Send the link to your teammate. It works for 7 days.
 
 To give someone outside the team read-only access to a single file or folder instead, [share a link](/docs/sharing/share-links). That works on every plan.
