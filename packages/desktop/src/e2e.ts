@@ -16,6 +16,11 @@ import { app, dialog } from "electron";
 // The app polls for the answer, so a run that forgets to answer simply waits —
 // exactly like a real user who hasn't clicked yet.
 //
+// The menubar is out of CDP's reach too, so the harness clicks it the same way:
+//
+//    <TREEHOUSE_HOME>/e2e/tray-menu.json   ← the app writes the menu's labels
+//    <TREEHOUSE_HOME>/e2e/tray-click.json  ← the harness asks for a click by label path
+//
 // Only active in an UNPACKAGED run with TREEHOUSE_E2E=1. A packaged build never
 // installs it, whatever its environment says: `app.isPackaged` is the same gate
 // the rest of the shell uses for dev affordances.
@@ -90,4 +95,38 @@ export function installE2EDialogs(): void {
     const a = await ask("open", optionsArg(args));
     return { canceled: a.canceled ?? !a.filePaths?.length, filePaths: a.filePaths ?? [] };
   };
+}
+interface TrayMailboxDeps {
+  entries(): unknown;
+  click(path: readonly string[]): boolean;
+}
+
+/** Let the harness read and click the menubar. Same gate as the dialog mailbox. */
+export function installE2ETray(tray: TrayMailboxDeps): void {
+  if (!e2eEnabled()) return;
+  const menuPath = join(mailbox(), "tray-menu.json");
+  const clickPath = join(mailbox(), "tray-click.json");
+  let written = "";
+  const tick = (): void => {
+    mkdirSync(mailbox(), { recursive: true });
+    const menu = `${JSON.stringify(tray.entries(), null, 2)}\n`;
+    if (menu !== written) {
+      writeFileSync(menuPath, menu);
+      written = menu;
+    }
+    if (!existsSync(clickPath)) return;
+    let path: unknown;
+    try {
+      path = (JSON.parse(readFileSync(clickPath, "utf8")) as { path?: unknown }).path;
+    } catch {
+      return; // half-written request — read it again next tick
+    }
+    rmSync(clickPath, { force: true });
+    const valid = Array.isArray(path) && path.every((p) => typeof p === "string");
+    const clicked = valid && tray.click(path as string[]);
+    console.log(
+      `[e2e] tray click ${JSON.stringify(path)}: ${clicked ? "clicked" : "no such item"}`,
+    );
+  };
+  setInterval(tick, 300).unref?.();
 }

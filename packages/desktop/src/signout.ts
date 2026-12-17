@@ -2,7 +2,9 @@ import { loadConfig } from "cli/src/config";
 import { appOwnedLinks } from "cli/src/links-store";
 import { runSignOut } from "cli/src/login";
 import { session } from "electron";
+import { bundleTarget } from "./bundle-server";
 import { WORKSPACE_PARTITION } from "./security";
+import { signOutInOrder } from "./sign-out-steps";
 import { clearWorkspaceSession } from "./windows";
 
 /** Every revoke is bounded. Without this a single unreachable server hangs the
@@ -13,10 +15,13 @@ const REVOKE_TIMEOUT_MS = 10_000;
 
 // Sign-out closes BOTH boundaries (U3 + KTD): the daemon side (pause + revoke the
 // app-owned links' keys, leaving CLI-owned links and all local files untouched)
-// AND the web side (wipe the workspace window's persistent partition) — otherwise
-// a "signed out" shared Mac would still open an authenticated workspace UI. The cli
-// owns WHICH links to touch (runSignOut); the shell owns HOW revocation
-// authenticates (the partition's cookie session) and the partition wipe.
+// AND the web side (end the window's session at the server, then wipe the
+// workspace window's persistent partition) — otherwise a "signed out" shared Mac
+// would still open an authenticated workspace UI. The cli owns WHICH links to
+// touch (runSignOut); the shell owns HOW revocation authenticates (the
+// partition's cookie session), the session's end and the partition wipe. The
+// order is sign-out-steps.ts. The menu bar's "Sign Out" and every sign-out
+// control in the window run this one function.
 
 /** Revoke each app-owned key against the API origin recorded in its folder config. */
 function revokeKeyFactory(): (keyId: string) => Promise<void> {
@@ -50,14 +55,39 @@ function revokeKeyFactory(): (keyId: string) => Promise<void> {
   };
 }
 
+/**
+ * End the window's session at the server it is signed in to: the one the
+ * bundle forwards to. Main's own requests to that server carry the `Origin` it
+ * trusts (bundle-server.ts), as better-auth expects of a request with a
+ * session cookie. No server
+ * yet (the window has not opened this launch) means no session main knows of;
+ * wiping the partition is then all there is to do.
+ */
+async function endServerSession(): Promise<void> {
+  const api = bundleTarget()?.api;
+  if (!api) return;
+  // better-auth refuses a POST without a JSON content type (415).
+  const res = await session.fromPartition(WORKSPACE_PARTITION).fetch(`${api}/api/auth/sign-out`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  console.log("[signout] the server ended the session");
+}
+
 export async function signOut(): Promise<{
   pausedRoots: string[];
   revokedKeyIds: string[];
   failedKeyIds: string[];
 }> {
-  const result = await runSignOut({ revokeKey: revokeKeyFactory() });
-  // Wipe cookies/storage so the workspace window prompts for sign-in again.
-  await clearWorkspaceSession();
+  const result = await signOutInOrder({
+    stopFolders: () => runSignOut({ revokeKey: revokeKeyFactory() }),
+    endSession: endServerSession,
+    // Wipe cookies/storage so the workspace window prompts for sign-in again.
+    clearWindow: clearWorkspaceSession,
+  });
   if (result.failedKeyIds.length > 0) {
     // The folders are paused (sync stopped), but a live key remains on the server —
     // surface it so the user knows to retry rather than assuming a clean sign-out.
@@ -91,6 +121,9 @@ export async function signOut(): Promise<{
  */
 export async function revokeFolderKey(root: string): Promise<void> {
   const link = appOwnedLinks().find((l) => l.root === root);
+  // Signing out already revoked it. Asking again, signed out, can only fail, and
+  // would stop the folder from being disconnected at all.
+  if (link?.keyRevoked) return;
   let cfg: { apiBase: string; keyId?: string } | null = null;
   try {
     cfg = loadConfig(root);

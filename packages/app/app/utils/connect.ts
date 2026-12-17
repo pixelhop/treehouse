@@ -35,7 +35,7 @@ export function sentinelUrl(origin: string, workspaceId: string): string {
 /** The `?app=1` marker is the SAME convention link.vue already uses, so this is
  * re-exported rather than reimplemented — two copies would drift the moment the
  * marker changed. */
-export { isLinkAppMode as isAppMode } from "./desktopApp";
+export { isLinkAppMode as isAppMode } from "workspace-ui/app/utils/desktopApp";
 
 /**
  * Read one value out of a URL fragment, decoded once.
@@ -99,18 +99,4 @@ export function parseLinkedFromHash(hash: string): LinkedWorkspace[] {
       }
     })
     .filter((v): v is LinkedWorkspace => v !== null && v.workspaceId.length > 0);
-}
-
-/** Matches MAX_NAME in packages/api/server/routes/api/workspaces/index.post.ts.
- * Capping lower here would silently truncate a name the server would have
- * accepted; capping higher would POST one it rejects. */
-const MAX_WORKSPACE_NAME = 100;
-
-/** A workspace name the API will accept: trimmed, non-empty, length-capped.
- * Returns null when there's nothing usable, so the caller can keep the button
- * disabled rather than POSTing a name the server will reject. */
-export function normalizeWorkspaceName(raw: string): string | null {
-  const trimmed = raw.trim().replace(/\s+/g, " ");
-  if (!trimmed) return null;
-  return trimmed.slice(0, MAX_WORKSPACE_NAME);
 }

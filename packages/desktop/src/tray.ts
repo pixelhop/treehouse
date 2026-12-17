@@ -4,16 +4,10 @@ import type { DirStatus } from "cli/src/daemon";
 import { loadLinks } from "cli/src/links-store";
 import { ensureLogDir } from "cli/src/paths";
 import { relocateFolder } from "cli/src/relocate";
-import {
-  app,
-  dialog,
-  type MenuItemConstructorOptions,
-  Menu,
-  nativeImage,
-  shell,
-  Tray,
-} from "electron";
+import { app, type MenuItemConstructorOptions, Menu, nativeImage, shell, Tray } from "electron";
+import { oneAtATime } from "./bridge";
 import { pollDaemonStatus, startDaemon, type StatusSnapshot } from "./daemon";
+import { showMessageInFront } from "./front";
 import { promptForNewLocation } from "./relocate-prompt";
 import { revokeFolderKey, signOut } from "./signout";
 import {
@@ -22,6 +16,7 @@ import {
   folderMenu,
   folderTitle,
   noticeHeadline,
+  syncControls,
   trayGlyph,
   trayIconKind,
   trayTooltip,
@@ -31,7 +26,8 @@ import { checkForUpdates, updateMenuEnabled, updateMenuLabel, updateState } from
 // The menubar presence (origin R6, F3). The tray icon reflects the aggregate sync
 // state; the menu lists every folder with its live state + reason and the actions
 // the origin promises. Status is polled over IPC (U2 handshake) at a gentle
-// interval; when the daemon is down the menu shows last-known state + "Start sync".
+// interval; when the daemon is down the menu says sync isn't running (a paused
+// folder still reads Paused) and offers "Start Sync".
 // Icon/label logic is pure in status.ts (tested); this file is Electron wiring
 // (U12 checklist).
 
@@ -47,11 +43,16 @@ export interface TrayActions {
   reAuthenticate(dir: DirStatus): void;
   /** Re-enter onboarding to connect another folder (menubar "Add a Folder…"). */
   addFolder(): void;
+  /** The menu bar's Sign Out finished: take any window showing the workspace
+   * to sign-in. */
+  signedOut(): void;
 }
 
 let tray: Tray | null = null;
 let actions: TrayActions | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+/** The menu as last rendered, for the e2e harness's tray mailbox. */
+let lastMenu: MenuItemConstructorOptions[] = [];
 
 export function createTray(a: TrayActions): Tray {
   actions = a;
@@ -86,7 +87,7 @@ function onActionError(err: unknown): void {
  * key we couldn't revoke is still valid on the server — on a shared Mac that is a
  * real gap, so it must not be reported as (or silently look like) a clean sign-out. */
 function reportPartialSignOut(failedCount: number): void {
-  void dialog.showMessageBox({
+  void showMessageInFront({
     type: "warning",
     title: "Treehouse",
     message: "Signed out, but some access keys are still active",
@@ -97,22 +98,143 @@ function reportPartialSignOut(failedCount: number): void {
   });
 }
 
+/** Tell the user a sign-out stopped partway. Which steps ran is unknown (a
+ * folder's pause could not be saved, say), so the session and some folders may
+ * still be live: it must not look like a sign-out that worked. */
+function reportFailedSignOut(): void {
+  void showMessageInFront({
+    type: "error",
+    title: "Treehouse",
+    message: "Couldn't sign out",
+    detail:
+      "Something went wrong before signing out finished, so you may still be signed in " +
+      "and your folders may still be syncing. Try signing out again.",
+  });
+}
+
+/** One sign-out at a time, wherever it was asked for: a request made while one
+ * is under way joins it, so a second dialog or sign-out never starts. */
+const signOutOnce = oneAtATime<boolean>();
+
+/**
+ * Sign out of the app: the menu bar's "Sign Out", and every sign-out control in
+ * the workspace window (through the bridge), so the two cannot drift. `confirm`
+ * asks the person first; a web page's request has one. Resolves once the menu
+ * has been redrawn, with whether the sign-out finished; never rejects. One that
+ * did not finish is reported in a dialog, and the window's page is told so it
+ * does not go to sign-in.
+ *
+ * A partial sign-out (folders paused, but a key that couldn't be revoked is
+ * still LIVE on the server) must be visible. signout.ts only console.errors it,
+ * which nobody sees in a packaged app, and discarding the result here left the
+ * menubar looking like a clean sign-out.
+ */
+export function signOutOfApp(confirm?: () => Promise<boolean>): Promise<boolean> {
+  return signOutOnce(async () => (confirm && !(await confirm()) ? false : signOutAndReport()));
+}
+
+/** Sign out, and report a sign-out that failed or left a key live. */
+async function signOutAndReport(): Promise<boolean> {
+  try {
+    const result = await signOut();
+    if (result.failedKeyIds.length > 0) reportPartialSignOut(result.failedKeyIds.length);
+    await refresh();
+    return true;
+  } catch (err) {
+    onActionError(err);
+    reportFailedSignOut();
+    return false;
+  }
+}
+
 function render(snapshot: StatusSnapshot): void {
   if (!tray || tray.isDestroyed()) return;
-  const agg = aggregateState(snapshot.dirs);
+  const agg = aggregateState(snapshot.dirs, snapshot.running);
   // Until template icon assets land (U11), give the menubar item a VISIBLE presence
   // via a text-glyph title keyed off the icon kind — an empty NativeImage alone
   // renders zero-width and unreachable. Swap to `tray.setImage(<template art>)` once
   // the assets exist; the kind → art mapping is `trayIconKind`.
   tray.setTitle(trayGlyph(trayIconKind(agg)));
   tray.setToolTip(trayTooltip(agg));
-  tray.setContextMenu(Menu.buildFromTemplate(buildMenu(snapshot)));
+  lastMenu = buildMenu(snapshot);
+  tray.setContextMenu(Menu.buildFromTemplate(withLiteralAmpersands(lastMenu)));
+}
+
+/**
+ * The menu as macOS should draw it. Menus read "&" as marking a shortcut letter
+ * and drop it, so "Privacy & Security" showed as "Privacy  Security" and a
+ * folder named "R&D" as "RD"; "&&" is drawn as one "&". Every label is escaped
+ * here, once, because labels carry free text (folder and workspace names,
+ * reasons, paths, notices) and none of ours uses a shortcut letter. `lastMenu`
+ * keeps the labels as written, for the e2e harness.
+ */
+function withLiteralAmpersands(items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] {
+  return items.map((item) => ({
+    ...item,
+    ...(item.label === undefined ? {} : { label: item.label.replaceAll("&", "&&") }),
+    ...(Array.isArray(item.submenu) ? { submenu: withLiteralAmpersands(item.submenu) } : {}),
+  }));
+}
+
+/** The labels of the menu as last rendered, submenus nested. Separators have none
+ * and are left out. */
+export interface TrayMenuEntry {
+  label: string;
+  enabled: boolean;
+  submenu?: TrayMenuEntry[];
+}
+
+export function trayMenuEntries(items: MenuItemConstructorOptions[] = lastMenu): TrayMenuEntry[] {
+  return items.flatMap((item) => {
+    if (item.label === undefined) return [];
+    const sub = Array.isArray(item.submenu) ? trayMenuEntries(item.submenu) : undefined;
+    return [
+      { label: item.label, enabled: item.enabled !== false, ...(sub ? { submenu: sub } : {}) },
+    ];
+  });
+}
+
+/** Click the menu item at a label path (a submenu's label, then the item's), as a
+ * person would. Returns false when there is no such enabled item. */
+export function clickTrayItem(path: readonly string[]): boolean {
+  const item = findMenuItem(lastMenu, path);
+  return item !== undefined && item.enabled !== false && activate(item);
+}
+
+/** Do what choosing `item` in the menu does. False when it does nothing. */
+function activate(item: MenuItemConstructorOptions): boolean {
+  // Quit is a role, not a click.
+  if (item.role === "quit") {
+    app.quit();
+    return true;
+  }
+  if (typeof item.click !== "function") return false;
+  (item.click as () => void)();
+  return true;
+}
+
+function findMenuItem(
+  items: MenuItemConstructorOptions[],
+  path: readonly string[],
+): MenuItemConstructorOptions | undefined {
+  let item: MenuItemConstructorOptions | undefined;
+  let level = items;
+  for (const label of path) {
+    item = level.find((i) => i.label === label);
+    if (!item) return undefined;
+    level = submenuOf(item);
+  }
+  return item;
+}
+
+function submenuOf(item: MenuItemConstructorOptions): MenuItemConstructorOptions[] {
+  return Array.isArray(item.submenu) ? item.submenu : [];
 }
 
 /** Report a menubar action that couldn't be carried out. A tray click has no
  * window behind it, so a swallowed failure looks exactly like a dead menu item. */
 function reportFailure(message: string, detail: string): void {
-  void dialog.showMessageBox({ type: "warning", title: "Treehouse", message, detail });
+  void showMessageInFront({ type: "warning", title: "Treehouse", message, detail });
 }
 
 /** Open the logs folder. `shell.openPath` resolves to an error string rather than
@@ -150,7 +272,7 @@ async function changeLocation(dir: DirStatus): Promise<void> {
  * "unlink" reads like "delete" to anyone who hasn't read the docs. */
 async function unlinkFolder(dir: DirStatus): Promise<void> {
   const name = basename(dir.root);
-  const { response } = await dialog.showMessageBox({
+  const { response } = await showMessageInFront({
     type: "warning",
     title: "Treehouse",
     message: `Stop syncing “${name}”?`,
@@ -172,7 +294,7 @@ async function unlinkFolder(dir: DirStatus): Promise<void> {
   try {
     await revokeFolderKey(dir.root);
   } catch (err) {
-    await dialog.showMessageBox({
+    await showMessageInFront({
       type: "error",
       title: "Treehouse",
       message: "Couldn't revoke this folder's access key",
@@ -220,10 +342,16 @@ function runFolderAction(id: FolderActionId, dir: DirStatus): void {
   }
 }
 
-function folderSubmenu(dir: DirStatus): MenuItemConstructorOptions[] {
-  const menu = folderMenu(dir);
+/** Whether this Mac revoked the folder's key by signing out (`Link.keyRevoked`). */
+function keyGone(root: string): boolean {
+  return loadLinks().some((l) => l.root === root && l.keyRevoked === true);
+}
+
+function folderSubmenu(dir: DirStatus, running: boolean): MenuItemConstructorOptions[] {
+  const menu = folderMenu(dir, { running, keyGone: keyGone(dir.root) });
   return [
-    // Where the folder actually lives (R8) — informational, never clickable.
+    // Why it can't sync, then where it lives (R8): informational, never clickable.
+    ...menu.reason.map((label) => ({ label, enabled: false })),
     { label: menu.path, enabled: false },
     ...menu.notices.map((label) => ({ label, enabled: false })),
     { type: "separator" },
@@ -232,6 +360,12 @@ function folderSubmenu(dir: DirStatus): MenuItemConstructorOptions[] {
       click: () => runFolderAction(action.id, dir),
     })),
   ];
+}
+
+/** Pause or resume these folders, then redraw the menu once they have all settled. */
+async function setPausedAll(roots: string[], paused: boolean): Promise<void> {
+  await Promise.allSettled(roots.map((root) => applyPause(root, paused).catch(onActionError)));
+  await refresh();
 }
 
 function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
@@ -246,7 +380,10 @@ function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
     items.push({ label: "No folders synced yet", enabled: false });
   } else {
     for (const dir of snapshot.dirs) {
-      items.push({ label: folderTitle(dir), submenu: folderSubmenu(dir) });
+      items.push({
+        label: folderTitle(dir, snapshot.running),
+        submenu: folderSubmenu(dir, snapshot.running),
+      });
       // On the top level, not in the submenu: this is the user's own work coming
       // back, and the folder's state still reads as healthy.
       const headline = noticeHeadline(dir);
@@ -260,7 +397,8 @@ function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
   // zero-folder menu needs it most, and it is the only way to add a second one.
   items.push({ label: "Add a Folder…", click: () => actions?.addFolder() });
 
-  if (!snapshot.running) {
+  const controls = syncControls(snapshot.dirs, { running: snapshot.running, keyGone });
+  if (controls.start) {
     // The daemon is down — offer to start it (sync otherwise stays stopped).
     items.push({
       label: "Start Sync",
@@ -269,48 +407,36 @@ function buildMenu(snapshot: StatusSnapshot): MenuItemConstructorOptions[] {
   }
 
   items.push({ type: "separator" });
-  const anyPaused = snapshot.dirs.some((d) => d.state === "paused");
-  const anyActive = snapshot.dirs.some((d) => d.state !== "paused");
-  if (anyActive) {
+  if (controls.pause.length > 0) {
     items.push({
       label: "Pause Syncing",
       // Refresh only once every folder has settled. applyPause is async (setPaused
       // + an IPC reload), so refreshing immediately re-rendered the menu from state
       // the writes hadn't reached yet — leaving it stale until the next 5s poll.
-      click: () => {
-        const pending = snapshot.dirs
-          .filter((d) => d.state !== "paused")
-          .map((d) => applyPause(d.root, true).catch(onActionError));
-        void Promise.allSettled(pending).then(refresh);
-      },
+      click: () => void setPausedAll(controls.pause, true),
     });
   }
-  if (anyPaused) {
+  const reconnect = snapshot.dirs.find((d) => d.root === controls.reconnect);
+  if (controls.resume.length > 0 || reconnect) {
     // A global counterpart to Pause so a signed-in user can resume every folder at
-    // once (per-folder Resume also stays available in each submenu).
+    // once (per-folder Resume also stays available in each submenu). A folder
+    // paused by signing out is connected again instead, which opens the window.
     items.push({
-      label: "Resume Syncing",
+      label: reconnect ? "Resume Syncing…" : "Resume Syncing",
       click: () => {
-        const pending = snapshot.dirs
-          .filter((d) => d.state === "paused")
-          .map((d) => applyPause(d.root, false).catch(onActionError));
-        void Promise.allSettled(pending).then(refresh);
+        void setPausedAll(controls.resume, false);
+        if (reconnect) actions?.reAuthenticate(reconnect);
       },
     });
   }
+  // Only once it worked: a sign-out that failed leaves the person signed in,
+  // and the window as it was.
   items.push({
     label: "Sign Out",
-    // A partial sign-out (folders paused, but a key that couldn't be revoked is
-    // still LIVE on the server) must be visible. signout.ts only console.errors it,
-    // which nobody sees in a packaged app, and discarding the result here left the
-    // menubar looking like a clean sign-out.
     click: () =>
-      void signOut()
-        .then((result) => {
-          void refresh();
-          if (result.failedKeyIds.length > 0) reportPartialSignOut(result.failedKeyIds.length);
-        })
-        .catch(onActionError),
+      void signOutOfApp().then((done) => {
+        if (done) actions?.signedOut();
+      }),
   });
   items.push({ type: "separator" });
   // The updater's state, as a clickable item. This is the app's ONLY self-update

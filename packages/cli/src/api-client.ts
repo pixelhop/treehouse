@@ -24,6 +24,51 @@ export class AuthError extends Error {
 }
 
 /**
+ * The server couldn't be reached or said it is down for now (a gateway's 502,
+ * 503 or 504), as opposed to answering and refusing. Nothing about the file
+ * itself is wrong, so the sync waits for the server rather than give up on it.
+ */
+export class UnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnavailableError";
+  }
+}
+
+const DOWN = new Set([502, 503, 504]);
+// What a connection that never got an answer fails with, on fetch (as the
+// cause) or node:http (on the error itself).
+const NO_ANSWER = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "EPIPE",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+/** Whether a request failed because the server couldn't be reached, not on the file. */
+export function unreachable(e: unknown): boolean {
+  if (e instanceof UnavailableError) return true;
+  const code =
+    (e as { code?: unknown })?.code ?? (e as { cause?: { code?: unknown } })?.cause?.code;
+  return typeof code === "string" && NO_ANSWER.has(code);
+}
+
+/** The error for a reply that isn't ok, telling a server that is down apart. */
+function failed(what: string, status: number): Error {
+  const message = `${what} failed: ${status}`;
+  return DOWN.has(status) ? new UnavailableError(message) : new Error(message);
+}
+
+/**
  * Throw AuthError for a 401/403 response; a no-op otherwise. Reads the API's
  * `reason` code off the body when present so the log says WHY the key was
  * refused (key deleted vs expired vs usage cap) instead of a bare 401. The body
@@ -90,7 +135,7 @@ function streamingPut(
       res.on("close", finish);
     });
     req.setTimeout(uploadIdleMs(), () =>
-      fail(new Error(`upload stalled: no progress for ${uploadIdleMs() / 1000}s`)),
+      fail(new UnavailableError(`upload stalled: no progress for ${uploadIdleMs() / 1000}s`)),
     );
     req.on("error", (err) => {
       // Once there is an answer, its handlers settle. Before one, a write error
@@ -175,6 +220,8 @@ export interface RemoteEntry {
   version: number;
   size: number;
   contentType: string;
+  /** sha256 of the bytes; absent from older servers. */
+  hash?: string;
 }
 
 /** One row of the workspace change feed (the fields the engine consumes). */
@@ -290,6 +337,27 @@ async function getFollowing(
   throw new Error(`too many redirects fetching ${url}`);
 }
 
+/**
+ * The version a download answered with. Prefers the explicit version header: a
+ * CDN in front of the API may weaken the ETag to W/"1" (handled below) or strip
+ * it altogether — Cloudflare does — and a stripped ETag fails EVERY pull, so the
+ * folder never syncs. The ETag stays as the fallback for servers that predate
+ * the header. A missing or unparseable version must not silently become 0,
+ * which would poison the index and make every later push 412 forever.
+ */
+async function versionOf(res: Response, path: string): Promise<number> {
+  const explicit = res.headers.get("x-treehouse-version");
+  const etag = res.headers.get("etag");
+  const raw = explicit ?? etag?.replace(/^W\//, "").replace(/"/g, "");
+  const version = raw !== undefined && raw !== null ? Number.parseInt(raw, 10) : Number.NaN;
+  if (Number.isInteger(version) && version >= 1) return version;
+  await res.body?.cancel();
+  throw new Error(
+    `get ${path}: no usable version header (x-treehouse-version: ${explicit ?? "none"}, ` +
+      `etag: ${etag ?? "none"}) — a proxy in front of the API may be stripping them`,
+  );
+}
+
 export class ApiClient {
   #cfg: Config;
   constructor(cfg: Config) {
@@ -320,7 +388,7 @@ export class ApiClient {
       const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
       const res = await fetch(`${this.#url("list")}${qs}`, { headers: this.#headers() });
       await assertAuthed(res, "list failed");
-      if (!res.ok) throw new Error(`list failed: ${res.status}`);
+      if (!res.ok) throw failed("list", res.status);
       const body = (await res.json()) as { entries: RemoteEntry[]; nextCursor?: string | null };
       entries.push(...body.entries);
       cursor = body.nextCursor ?? undefined;
@@ -338,7 +406,7 @@ export class ApiClient {
     if (limit !== undefined) qs.set("limit", String(limit));
     const res = await fetch(`${this.#url("changes")}?${qs}`, { headers: this.#headers() });
     await assertAuthed(res, "changes failed");
-    if (!res.ok) throw new Error(`changes failed: ${res.status}`);
+    if (!res.ok) throw failed("changes", res.status);
     return (await res.json()) as ChangesPage;
   }
 
@@ -359,24 +427,8 @@ export class ApiClient {
     // was deleted" or "the key was revoked".
     if (fromApi && res.status === 404) return null;
     if (fromApi) await assertAuthed(res, `get ${path} failed`);
-    if (!res.ok) throw new Error(`get ${path} failed: ${res.status}`);
-    // Prefer the explicit version header: a CDN in front of the API may weaken
-    // the ETag to W/"1" (handled below) or strip it altogether — Cloudflare does
-    // — and a stripped ETag fails EVERY pull, so the folder never syncs. The
-    // ETag path stays as the fallback for servers that predate the header.
-    const explicit = res.headers.get("x-treehouse-version");
-    const etag = res.headers.get("etag");
-    const raw = explicit ?? etag?.replace(/^W\//, "").replace(/"/g, "");
-    const version = raw !== undefined && raw !== null ? Number.parseInt(raw, 10) : Number.NaN;
-    // A missing/unparseable version must not silently become 0, which would
-    // poison the index and make every later push 412 forever.
-    if (!Number.isInteger(version) || version < 1) {
-      await res.body?.cancel();
-      throw new Error(
-        `get ${path}: no usable version header (x-treehouse-version: ${explicit ?? "none"}, ` +
-          `etag: ${etag ?? "none"}) — a proxy in front of the API may be stripping them`,
-      );
-    }
+    if (!res.ok) throw failed(`get ${path}`, res.status);
+    const version = await versionOf(res, path);
     return { body: (res.body ?? once(new Uint8Array(0))) as ByteStream, version };
   }
 
@@ -418,7 +470,7 @@ export class ApiClient {
       };
     }
     if (res.status === 507) throw await storageLimitError(path, res);
-    if (!res.ok) throw new Error(`put ${path} failed: ${res.status}`);
+    if (!res.ok) throw failed(`put ${path}`, res.status);
     const body = (await res.json()) as { version: number };
     return { ok: true, version: body.version };
   }
@@ -436,7 +488,7 @@ export class ApiClient {
     const refused = await readOnlyReason(res);
     if (refused) return { ok: false, refused };
     await assertAuthed(res, `delete ${path} failed`);
-    if (!res.ok) throw new Error(`delete ${path} failed: ${res.status}`);
+    if (!res.ok) throw failed(`delete ${path}`, res.status);
     return "ok";
   }
 }

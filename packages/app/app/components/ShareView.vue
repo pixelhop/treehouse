@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { cardFields, cardLabel, declaredColumns } from "~/utils/board";
+import { cardFields, cardLabel, declaredColumns } from "#workspace-ui/utils/board";
 import {
   boardAvailable,
   findDefaultPage,
   folderHeading,
   resolveDefaultView,
   viewerKind,
-} from "~/utils/treehouse";
-import { fillsCanvas } from "~/utils/viewers";
+} from "#workspace-ui/utils/treehouse";
+import { fillsCanvas } from "#workspace-ui/utils/viewers";
 
 // The public share viewer. It is WorkspaceView with everything a visitor can't
 // do removed (no editing, no activity, no details panel) — the same shell, the

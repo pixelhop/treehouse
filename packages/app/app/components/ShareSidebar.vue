@@ -2,7 +2,7 @@
 import IconSearch from "~icons/solar/magnifer-linear";
 import logoUrl from "design/assets/logo/treehouse.svg";
 import { searchPaths, type SearchItem } from "shared";
-import type { TreeNode } from "~/utils/treehouse";
+import type { TreeNode } from "#workspace-ui/utils/treehouse";
 
 // The public share viewer's sidebar — the same shape as AppSidebar (identity
 // block, filter, tree), with the workspace switcher replaced by the workspace's

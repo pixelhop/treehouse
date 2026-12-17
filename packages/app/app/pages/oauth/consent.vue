@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { OAuthConsentInfo } from "~/composables/useTreehouseApi";
+import type { OAuthConsentInfo } from "#workspace-ui/composables/useTreehouseApi";
 
 // OAuth consent for an MCP client (Claude Code, claude.ai, Cursor...). The API's
 // authorization endpoint sends the browser here with a signed query once the

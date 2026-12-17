@@ -1,0 +1,6 @@
+/* The workspace UI layer's stylesheet (fonts, Tailwind, themes), plus this app's
+ * own files for Tailwind to scan. The layer's import MUST stay the first
+ * statement: it starts with a Google Fonts `@import url(...)`, and CSS requires
+ * every @import to precede all other statements (see the layer's file). */
+@import "workspace-ui/app/assets/css/tailwind.css";
+@source "../../..";

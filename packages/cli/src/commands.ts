@@ -16,10 +16,12 @@ import {
 import { join } from "node:path";
 import { isSea } from "node:sea";
 import { type DirStatus, isDaemonAlive, readPid } from "./daemon";
+import { readOnlyLine } from "./engine";
 import { sendIpc } from "./ipc";
 import { type Link, loadLinks, removeLink, setPaused } from "./links-store";
 import { ensureLogDir, logDir, logFilePath, type LogName, logPath } from "./paths";
 import { relocateFolder } from "./relocate";
+import { FOLDER_PROBLEM, type SyncSummary } from "./sync-core";
 import {
   convergeStableDaemon,
   installService,
@@ -404,4 +406,46 @@ export async function cmdRelocate(from: string, to: string): Promise<void> {
     return;
   }
   console.log(`Moved ${from} → ${to}`);
+}
+/**
+ * What a one-shot `treehouse sync` prints, and whether it succeeded. A pass
+ * the folder refused did nothing, so it says why, in the daemon's words, and
+ * fails: "up to date" would tell a script all is well.
+ */
+export function syncReport(s: SyncSummary): { out: string[]; err: string[]; ok: boolean } {
+  if (s.rootLost) {
+    return { out: [], err: [`sync refused: ${FOLDER_PROBLEM[s.rootLost]}`], ok: false };
+  }
+  // A per-path failure no longer aborts the pass (the rest of the workspace
+  // syncs and is baselined), but a one-shot run still has to report it as a
+  // failure so a script or CI step doesn't read a partial sync as a clean one.
+  const err = s.failed.length
+    ? [
+        `⚠ ${s.failed.length} file(s) failed — rerun to retry:`,
+        ...s.failed.map((f) => `   ${f.path}: ${f.reason}`),
+      ]
+    : [];
+  return { out: syncedLines(s), err, ok: err.length === 0 };
+}
+
+function syncedLines(s: SyncSummary): string[] {
+  const counts = [
+    s.pulled.length && `↓ ${s.pulled.length}`,
+    s.pushed.length && `↑ ${s.pushed.length}`,
+    s.deleted.length && `✗ ${s.deleted.length}`,
+  ].filter(Boolean);
+  const out = [counts.length ? `synced  ${counts.join("  ")}` : "up to date"];
+  const list = (head: string, items: string[]) =>
+    items.length ? [head, ...items.map((i) => `   ${i}`)] : [];
+  out.push(...list(`⚠ ${s.conflicts.length} conflict(s) — both versions kept:`, s.conflicts));
+  if (s.refusedDeletes.length) {
+    out.push(
+      `⚠ kept ${s.refusedDeletes.length} local file(s) the remote was missing — re-uploaded instead of deleting (looks like a reset or wrong workspace).`,
+    );
+  }
+  out.push(...s.readOnly.map((n) => `⚠ ${readOnlyLine(n)}`));
+  out.push(
+    ...list(`⚠ skipped ${s.oversize.length} file(s) over the upload size limit:`, s.oversize),
+  );
+  return out;
 }

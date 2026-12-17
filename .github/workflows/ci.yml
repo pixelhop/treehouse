@@ -204,6 +204,16 @@ jobs:
             --save-baseline "$PWD/$out/dupes-baseline.json" > /dev/null
           for f in dead-code health dupes; do test -s "$out/$f-baseline.json"; done
 
+      # Baselines name findings by path, so a moved file's existing findings
+      # would otherwise count as introduced. Point them at the head's paths.
+      - name: Make the baselines follow renamed files
+        if: steps.comparison.outputs.base != ''
+        run: |
+          node .github/scripts/fallow-follow-renames.mjs "${{ steps.comparison.outputs.base }}" \
+            .fallow-reports/base/dead-code-baseline.json \
+            .fallow-reports/base/health-baseline.json \
+            .fallow-reports/base/dupes-baseline.json
+
       # The action caches .fallow, keyed only on package manifests, and every
       # invocation restores it. Reports and baselines therefore live in
       # .fallow-reports, so a cache hit can't swap in a previous run's files.

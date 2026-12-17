@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vite-plus/test";
 import { collect } from "../src/streams";
-import { ApiClient, AuthError } from "../src/api-client";
+import { ApiClient, AuthError, unreachable } from "../src/api-client";
 import type { Config } from "../src/config";
 
 const cfg: Config = { apiBase: "https://api.test", apiKey: "k", workspaceId: "ws1" };
@@ -621,5 +621,52 @@ describe("ApiClient streaming bodies", () => {
     } finally {
       globalThis.fetch = orig;
     }
+  });
+});
+// A server that can't be reached is told apart from one that answers and
+// refuses, so the sync waits for the first and not the second.
+describe("unreachable", () => {
+  const failure = async (client: ApiClient, call: (c: ApiClient) => Promise<unknown>) => {
+    try {
+      await call(client);
+    } catch (e) {
+      return e;
+    }
+    throw new Error("expected a failure");
+  };
+
+  it("is true for no answer and for a gateway's 502, 503 or 504", async () => {
+    // A port that was just free: nothing listens there.
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise((r) => probe.close(r));
+    const nobody = new ApiClient({ ...cfg, apiBase: `http://127.0.0.1:${port}` });
+    expect(unreachable(await failure(nobody, (c) => c.changes(0)))).toBe(true);
+    for (const status of [502, 503, 504]) {
+      const f = stubFetch(() => json({}, status));
+      try {
+        const client = new ApiClient(cfg);
+        expect(unreachable(await failure(client, (c) => c.changes(0)))).toBe(true);
+        expect(
+          unreachable(await failure(client, (c) => c.put("a.md", enc("x"), { create: true }, "t"))),
+        ).toBe(true);
+      } finally {
+        f.restore();
+      }
+    }
+  });
+
+  it("is false for a server that answers and fails, or any other error", async () => {
+    const f = stubFetch(() => json({}, 500));
+    try {
+      const client = new ApiClient(cfg);
+      expect(unreachable(await failure(client, (c) => c.changes(0)))).toBe(false);
+      expect(unreachable(await failure(client, (c) => c.delete("a.md", 1)))).toBe(false);
+    } finally {
+      f.restore();
+    }
+    expect(unreachable(new Error("boom"))).toBe(false);
+    expect(unreachable(undefined)).toBe(false);
   });
 });

@@ -29,6 +29,10 @@ export interface WatcherOptions {
   onEvent: (e: WatchEvent) => void;
   /** Called once if the watcher degrades to polling. */
   onDegrade?: (reason: string) => void;
+  /** Called when the watched root itself is moved or deleted. The watcher stays
+   * bound to the directory that went away and reports nothing for one that comes
+   * back at the same path, so it has to be replaced. */
+  onRootGone?: () => void;
   /** Start in polling mode (deterministic under CPU contention; used by tests). */
   usePolling?: boolean;
   /** Test seam: inject the chokidar watch factory (so the backend can be faked). */
@@ -44,6 +48,7 @@ export function isWatchLimitError(err: unknown): boolean {
 export function startWatcher(opts: WatcherOptions): Watcher {
   const { root, onEvent, onDegrade } = opts;
   let degraded = false;
+  let closed = false;
   let current: FSWatcher;
 
   const toRel = (abs: string): string => relative(root, abs).split(sep).join("/");
@@ -70,6 +75,9 @@ export function startWatcher(opts: WatcherOptions): Watcher {
     w.on("add", (p) => onEvent({ kind: "add", path: toRel(p) }));
     w.on("change", (p) => onEvent({ kind: "change", path: toRel(p) }));
     w.on("unlink", (p) => onEvent({ kind: "unlink", path: toRel(p) }));
+    w.on("unlinkDir", (p) => {
+      if (toRel(p) === "") opts.onRootGone?.();
+    });
     w.on("ready", resolveReady);
     w.on("error", (err: unknown) => {
       if (degraded || !isWatchLimitError(err)) return;
@@ -77,7 +85,7 @@ export function startWatcher(opts: WatcherOptions): Watcher {
       onDegrade?.((err as NodeJS.ErrnoException).code ?? "watch-limit");
       // Re-create in polling mode; inotify watch counts no longer apply.
       void current.close().then(() => {
-        current = wire(make(root, options(true)));
+        if (!closed) current = wire(make(root, options(true)));
       });
     });
     return w;
@@ -88,6 +96,12 @@ export function startWatcher(opts: WatcherOptions): Watcher {
   return {
     ready,
     degraded: () => degraded,
-    close: () => current.close(),
+    close: () => {
+      closed = true; // and no polling fallback may start after this
+      // A watcher closed before its initial scan finished never emits `ready`;
+      // nobody should be left waiting for it.
+      resolveReady();
+      return current.close();
+    },
   };
 }

@@ -12,13 +12,14 @@ directories:
 
 # Version-agnostic artifact names so the R2 `desktop/latest/` pointer always holds
 # `Treehouse-arm64.dmg` / `Treehouse-arm64.zip` (the invite page links the dmg by
-# that exact name — see packages/app/app/utils/desktopApp.ts DESKTOP_DOWNLOAD_URL).
+# that exact name — see packages/workspace-ui/app/utils/desktopApp.ts DESKTOP_DOWNLOAD_URL).
 # electron-updater keys off the version INSIDE latest-mac.yml, not the filename, so
 # a stable name is safe and mirrors the CLI's versioned/latest dual-copy layout.
 artifactName: ${productName}-${arch}.${ext}
 
 # The main process is esbuild-bundled to dist/main.cjs; only that + package.json
-# ship (the renderer loads the remote SPA, so there is almost no local UI).
+# ship here. The workspace UI is generated separately and ships as an extra
+# resource (below).
 #
 # `files` does NOT govern node_modules: electron-builder always bundles the app's
 # production `dependencies`. `cli` is therefore a devDependency even though the
@@ -43,6 +44,12 @@ extraResources:
   # The AGPL text travels with every build, at Contents/Resources/LICENSE.
   - from: ../../LICENSE
     to: LICENSE
+  # The bundled workspace UI (packages/desktop-ui), served by the main process
+  # from treehouse-app://app (src/bundle-server.ts reads Contents/Resources/ui).
+  # `pnpm --filter desktop run build` generates it before packaging. Outside the
+  # asar on purpose: it is plain static files read with fs.
+  - from: ../desktop-ui/.output/public
+    to: ui
 
 # treehouse:// deep-link scheme (U9). electron-builder writes the CFBundleURLTypes
 # entry into Info.plist so macOS routes treehouse:// URLs to this app.

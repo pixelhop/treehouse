@@ -1,28 +1,56 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { KeyLimits, OnboardingBridge, OnboardingView } from "shared/desktopOnboarding";
 import {
   appOriginFromArgv,
   BRIDGE_CHANNELS,
   BRIDGE_VERSION,
   type BridgeFolder,
   mayExposeBridge,
+  mayExposeOnboarding,
+  ONBOARDING_CHANNELS,
+  type TreehouseBridge,
 } from "./bridge";
 
-// The ONLY privileged surface the remote page can see. Runs sandboxed, with
-// context isolation on, so `contextBridge` is the sole way anything crosses into
-// the page's world — nothing here leaks a Node primitive.
+// The ONLY privileged surface the workspace window's pages can see: the bundled
+// workspace UI and the web app's pages (see `mayExposeBridge`). The set-up
+// flow's namespace is the bundled UI's alone (`mayExposeOnboarding`). Runs
+// sandboxed, with context isolation on, so `contextBridge` is the sole way
+// anything crosses into the page's world — nothing here leaks a Node primitive.
 //
 // Every method is a request to the main process. None of them does the work: the
-// handlers on the other side perform it, and every mutation goes through a native
-// dialog the user answers. So the worst a compromised page can do with this is
-// make a dialog appear.
+// handlers on the other side perform it, and every mutation a web page asks for
+// goes through a native dialog the user answers, sign-out included. Only the
+// bundled UI, the app's own code, signs out without one (see bridge.ts). So the
+// worst a compromised web page can do with this is make a dialog appear.
 //
-// The app origin is baked in at build time rather than read from the page — a
-// page asking "am I allowed?" and being believed would defeat the check.
+// The trusted origins come from the shell, never from the page — a page asking
+// "am I allowed?" and being believed would defeat the check.
 
 // The origin comes from the shell, per window, via additionalArguments. NOT baked
 // at build time: a self-hosted instance and a dev run each have their own origin,
 // and a baked one would withhold the bridge from both. Absent → expose nothing.
 const appOrigin = appOriginFromArgv(process.argv);
+
+/** The set-up flow, as the bundled UI's `/setup` screen sees it. Read and
+ * request: main runs the flow, and each request only answers a question the flow
+ * is already asking. Main checks the sender again on every call. */
+const onboarding: OnboardingBridge = {
+  getState: (): Promise<OnboardingView | null> => ipcRenderer.invoke(ONBOARDING_CHANNELS.getState),
+  subscribe(listener) {
+    const relay = (_e: Electron.IpcRendererEvent, view: OnboardingView) => listener(view);
+    ipcRenderer.on(ONBOARDING_CHANNELS.changed, relay);
+    return () => {
+      ipcRenderer.off(ONBOARDING_CHANNELS.changed, relay);
+    };
+  },
+  chooseWorkspace: (workspaceId: string) =>
+    ipcRenderer.invoke(ONBOARDING_CHANNELS.chooseWorkspace, workspaceId),
+  confirmSync: (limits: KeyLimits) =>
+    ipcRenderer.invoke(ONBOARDING_CHANNELS.confirmSync, {
+      access: limits.access,
+      folder: limits.folder,
+    }),
+};
 
 if (appOrigin !== null && mayExposeBridge(window.location.origin, appOrigin)) {
   contextBridge.exposeInMainWorld("treehouse", {
@@ -34,5 +62,7 @@ if (appOrigin !== null && mayExposeBridge(window.location.origin, appOrigin)) {
       ipcRenderer.invoke(BRIDGE_CHANNELS.changeFolder, workspaceId),
     revealFolder: (workspaceId: string): Promise<void> =>
       ipcRenderer.invoke(BRIDGE_CHANNELS.revealFolder, workspaceId),
-  });
+    signOut: (): Promise<boolean> => ipcRenderer.invoke(BRIDGE_CHANNELS.signOut),
+    ...(mayExposeOnboarding(window.location.origin) ? { onboarding } : {}),
+  } satisfies TreehouseBridge);
 }

@@ -4,6 +4,7 @@ import { ensureLogDir } from "cli/src/paths";
 import { app, BrowserWindow, autoUpdater as nativeAutoUpdater, dialog } from "electron";
 import electronUpdater from "electron-updater";
 import { shutdownAnalytics } from "./analytics";
+import { showMessageInFront } from "./front";
 
 // App self-update: the electron-updater wiring, the state the menubar renders,
 // and the restart prompt.
@@ -127,18 +128,19 @@ function setState(next: UpdateState): void {
 }
 
 /**
- * Append to the updater log. Best-effort: a log write that fails (full disk, a
- * locked-down Logs dir) must not take the updater down with it — losing the
- * diagnostic is bad, losing updates entirely is worse.
+ * Append to the updater log, and to app.log at `level`: routine progress is not
+ * an error there, only a failure is. Best-effort: a log write that fails (full
+ * disk, a locked-down Logs dir) must not take the updater down with it — losing
+ * the diagnostic is bad, losing updates entirely is worse.
  */
-function log(message: string): void {
+function log(message: string, level: "log" | "warn" | "error" = "log"): void {
   const line = `${new Date().toISOString()} [updater] ${message}`;
   try {
     appendFileSync(join(ensureLogDir(), "updater.log"), `${line}\n`);
   } catch {
     // best-effort
   }
-  console.error(line);
+  console[level](line);
 }
 
 function describe(e: unknown): string {
@@ -154,11 +156,16 @@ function describe(e: unknown): string {
  * does NOT stop syncing. The daemon is a separate launchd-managed process
  * (see daemon.ts), which is exactly why the app can be replaced under it.
  */
-async function promptRestart(version: string): Promise<void> {
+async function promptRestart(version: string, clicked = false): Promise<void> {
   if (promptedVersions.has(version)) return;
   promptedVersions.add(version);
   const { autoUpdater } = electronUpdater;
-  const { response } = await dialog.showMessageBox({
+  // In front only when a menu bar click asked for it: a download that finished
+  // in the background must not take focus from what the person is doing.
+  const show = clicked
+    ? showMessageInFront
+    : (o: Electron.MessageBoxOptions) => dialog.showMessageBox(o);
+  const { response } = await show({
     type: "info",
     title: "Treehouse",
     message: `Treehouse ${version} is ready to install`,
@@ -184,7 +191,8 @@ async function promptRestart(version: string): Promise<void> {
 function answerUserCheck(message: string, detail: string, type: "info" | "warning"): void {
   if (!awaitingUserAnswer) return;
   awaitingUserAnswer = false;
-  void dialog.showMessageBox({ type, title: "Treehouse", message, detail, buttons: ["OK"] });
+  // Only ever for a menu bar click, so in front of whatever app was active.
+  void showMessageInFront({ type, title: "Treehouse", message, detail, buttons: ["OK"] });
 }
 
 /**
@@ -205,8 +213,8 @@ export function startAutoUpdate(onStateChange: () => void): void {
   // what goes missing.
   autoUpdater.logger = {
     info: (m: unknown) => log(`info: ${String(m)}`),
-    warn: (m: unknown) => log(`warn: ${String(m)}`),
-    error: (m: unknown) => log(`error: ${String(m)}`),
+    warn: (m: unknown) => log(`warn: ${String(m)}`, "warn"),
+    error: (m: unknown) => log(`error: ${String(m)}`, "error"),
     debug: (m: unknown) => log(`debug: ${String(m)}`),
   };
 
@@ -240,7 +248,9 @@ export function startAutoUpdate(onStateChange: () => void): void {
     const version = info?.version ?? "";
     log(`update downloaded: ${version}`);
     setState({ kind: "ready", version });
-    void promptRestart(version).catch((e: unknown) => log(`restart prompt failed: ${describe(e)}`));
+    void promptRestart(version).catch((e: unknown) =>
+      log(`restart prompt failed: ${describe(e)}`, "error"),
+    );
   });
   // Electron emits this when the restart really starts: Squirrel has the update
   // staged and the windows are about to close. Mark the quit so `will-quit` lets it
@@ -260,14 +270,14 @@ export function startAutoUpdate(onStateChange: () => void): void {
         quittingForUpdate = false;
         return;
       }
-      log(`restart still pending after ${RESTART_WATCHDOG_MS}ms — forcing exit`);
+      log(`restart still pending after ${RESTART_WATCHDOG_MS}ms — forcing exit`, "warn");
       app.exit(0);
     }, RESTART_WATCHDOG_MS);
   });
 
   autoUpdater.on("error", (e: unknown) => {
     const message = describe(e);
-    log(`FAILED: ${message}`);
+    log(`FAILED: ${message}`, "error");
     // A failed restart leaves the app running, so stand the watchdog down rather
     // than kill an app that has no update to relaunch into.
     if (restartWatchdog) clearTimeout(restartWatchdog);
@@ -301,7 +311,9 @@ export function checkForUpdates(userInitiated: boolean): void {
   if (action === "reopen-prompt" && state.kind === "ready") {
     const { version } = state;
     promptedVersions.delete(version); // an explicit click re-opens a declined prompt
-    void promptRestart(version).catch((e: unknown) => log(`restart prompt failed: ${describe(e)}`));
+    void promptRestart(version, true).catch((e: unknown) =>
+      log(`restart prompt failed: ${describe(e)}`, "error"),
+    );
     return;
   }
   awaitingUserAnswer = userInitiated;
@@ -310,7 +322,7 @@ export function checkForUpdates(userInitiated: boolean): void {
     // The `error` event covers most failures, but a synchronous rejection here
     // (a malformed feed URL, no app-update.yml) never reaches it.
     const message = describe(e);
-    log(`FAILED: ${message}`);
+    log(`FAILED: ${message}`, "error");
     setState({ kind: "error", message });
     answerUserCheck(
       "Couldn't check for updates",

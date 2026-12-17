@@ -10,8 +10,8 @@
 // strip prefixes and node names come out right.
 import { useQuery } from "@tanstack/vue-query";
 import { isKeepFile } from "shared";
-import { type FileSource, wikilinkResolverFor } from "~/utils/fileSource";
-import { buildTree, findNode } from "~/utils/treehouse";
+import { type FileSource, wikilinkResolverFor } from "#workspace-ui/utils/fileSource";
+import { buildTree, findNode } from "#workspace-ui/utils/treehouse";
 import type { ShareFile } from "~/composables/usePublicShare";
 
 /** HTTP status of a failed $fetch, whichever field this ofetch version sets. */

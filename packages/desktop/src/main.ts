@@ -3,12 +3,16 @@ import { loadLinks } from "cli/src/links-store";
 import { appDir } from "cli/src/paths";
 import { app, dialog, nativeImage } from "electron";
 import { installAppLog } from "./app-log";
-import { installE2EDialogs } from "./e2e";
+import { installBundleServer, registerBundleScheme } from "./bundle-server";
+import { bundleWorkspaceUrl } from "./bundle-urls";
+import { installE2EDialogs, installE2ETray } from "./e2e";
 import { registerBridgeHandlers } from "./bridge-handlers";
 import { startDaemonOwnershipMonitor } from "./daemon";
 import { routeDeepLink } from "./deep-link";
 import { fetchDescriptor } from "./descriptor";
-import { DEFAULT_APP_ORIGIN, type TrustedOrigins } from "./origins";
+import { readFolderConfig } from "./folder-config";
+import { showMessageInFront } from "./front";
+import { DEFAULT_APP_ORIGIN, pickAppOrigin, recordedServer, type TrustedOrigins } from "./origins";
 import {
   awaitFinishingFlow,
   isOnboarding,
@@ -17,20 +21,32 @@ import {
   startOnboarding,
 } from "./onboarding/run";
 import { loadOnboarding, trustedOrigins } from "./onboarding/state";
-import { createTray, refresh as refreshTray } from "./tray";
+import {
+  clickTrayItem,
+  createTray,
+  refresh as refreshTray,
+  signOutOfApp,
+  trayMenuEntries,
+} from "./tray";
 import { SHELL_VERSION } from "./security";
 import { isQuittingForUpdate, startAutoUpdate } from "./updater";
-import { getWorkspaceWindow, loadInWorkspaceWindow, setWorkspaceSentinelHandler } from "./windows";
-import { shutdownAnalytics } from "./analytics";
+import { registerOnboardingHandlers } from "./onboarding/screen";
+import { installSessionWatcher } from "./session-watch";
+import {
+  getWorkspaceOrigins,
+  getWorkspaceWindow,
+  loadInWorkspaceWindow,
+  setBundleHandoffGate,
+  showSignInAfterSignOut,
+} from "./windows";
+import { analyticsPending, shutdownAnalytics } from "./analytics";
+import { holdQuitFor } from "./quit";
 
 // First, so everything below — including a failed bootstrap — lands in app.log.
 installAppLog();
 console.log(
   `[main] Treehouse ${SHELL_VERSION} starting (${app.isPackaged ? "packaged" : "dev"}, ${process.platform} ${process.arch})`,
 );
-
-/** Guards the will-quit re-entry: app.quit() fires will-quit again. */
-let analyticsFlushed = false;
 
 // Electron app lifecycle + treehouse:// deep-link routing. Tray up first (the
 // menubar presence IS the app), then pick an entry: a cold-start deep link, an
@@ -72,51 +88,90 @@ app.setName("Treehouse");
 // it), so a change here signs everyone out. Free for now — never released.
 app.setPath("userData", join(appDir(), "desktop"));
 
+// The bundled workspace UI's scheme. Privileges can only be granted before the
+// app is ready (see bundle-server.ts).
+registerBundleScheme();
+
 let appReady = false;
 let pendingDeepLink: string | null = null;
 
-/** Resolve the trusted origins for the returning-user app origin, or null. */
-async function resolveOrigins(preferred?: string): Promise<TrustedOrigins | null> {
-  // A link's own origin wins, but only one this Mac already trusts — a deep link is
-  // untrusted input, and opening a window on an unvetted origin skips TOFU.
-  const trusted = trustedOrigins();
-  const appOrigin =
-    (preferred && (trusted.includes(preferred) || preferred === DEFAULT_APP_ORIGIN)
-      ? preferred
-      : undefined) ??
-    trusted[0] ??
-    DEFAULT_APP_ORIGIN;
+/**
+ * The server behind a trusted app origin: what its descriptor says, or, when
+ * it can't be asked (down, or this Mac offline), the API address a folder
+ * connected through it recorded (`recordedServer`). Null when neither is known.
+ */
+async function resolveOrigins(appOrigin: string): Promise<TrustedOrigins | null> {
   const descriptor = await fetchDescriptor(appOrigin, { allowInsecure });
-  return descriptor ? { app: appOrigin, api: descriptor.apiUrl } : null;
+  if (descriptor) return { app: appOrigin, api: descriptor.apiUrl };
+  // Only a config that is still this link's own: a folder swapped for another
+  // workspace's says nothing about the server this one came through.
+  const folders = loadLinks().flatMap((l) => {
+    const cfg = readFolderConfig(l.root);
+    return cfg?.workspaceId === l.workspaceId
+      ? [{ appOrigin: l.appOrigin, apiBase: cfg.apiBase }]
+      : [];
+  });
+  const recorded = recordedServer(appOrigin, folders, { allowInsecure });
+  if (recorded) console.log(`[main] ${appOrigin} didn't answer; opening on its recorded API`);
+  else console.warn(`[main] ${appOrigin} didn't answer, and no folder records its API`);
+  return recorded;
+}
+
+/** One "can't reach" dialog at a time: a launch and a Dock click can ask together. */
+let reportingUnreachable = false;
+
+/** Say why the window didn't open, rather than doing nothing at all. */
+async function reportUnreachable(appOrigin: string): Promise<void> {
+  if (reportingUnreachable) return;
+  reportingUnreachable = true;
+  try {
+    await showMessageInFront({
+      type: "warning",
+      title: "Treehouse",
+      message: "Can't reach Treehouse",
+      detail: `The server at ${new URL(appOrigin).host} isn't answering. Check your internet connection, then open Treehouse again.`,
+      buttons: ["OK"],
+    });
+  } finally {
+    reportingUnreachable = false;
+  }
 }
 
 /**
- * Open (or focus) the workspace window, resolving origins first. With a
- * `workspaceId`, land on THAT workspace. Without one the page falls back to the
- * last-viewed workspace, which is right for a bare "Open Workspace" but wrong for
- * anything that names one: a "Open in Treehouse" link or a folder's own menu item
- * used to show whichever workspace happened to be open — a different one than the
- * folder in question, so the UI appeared to describe the wrong folder.
+ * Open (or focus) the workspace window on the bundled UI, resolving origins
+ * first. With a `workspaceId`, land on THAT workspace. Without one the page falls
+ * back to the last-viewed workspace, which is right for a bare "Open Workspace"
+ * but wrong for anything that names one: a "Open in Treehouse" link or a
+ * folder's own menu item used to show whichever workspace happened to be open — a
+ * different one than the folder in question, so the UI appeared to describe the
+ * wrong folder.
  */
 async function openWorkspace(workspaceId?: string, appOrigin?: string): Promise<void> {
   const existing = getWorkspaceWindow();
-  // Mid-setup the window IS the setup (a folder step, an approval page). Navigating
-  // it to a workspace would strand that flow, so just bring it forward.
+  // Mid-setup the window IS the setup screen. Navigating it to a workspace
+  // would strand that flow, so just bring it forward.
   if (existing && (!workspaceId || isOnboarding())) {
     if (existing.isMinimized()) existing.restore();
     existing.show();
     existing.focus();
     return;
   }
-  const origins = await resolveOrigins(appOrigin);
-  if (!origins) return;
-  const url = workspaceId
-    ? new URL(`/w/${encodeURIComponent(workspaceId)}`, origins.app).toString()
-    : origins.app;
-  const win = loadInWorkspaceWindow(url, origins);
+  const webApp = pickAppOrigin(appOrigin, trustedOrigins());
+  const origins = await resolveOrigins(webApp);
+  // Nothing to open the window on. A click must still get an answer.
+  if (!origins) return reportUnreachable(webApp);
+  const win = loadInWorkspaceWindow(bundleWorkspaceUrl(workspaceId), origins);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+}
+
+/** The server to set a folder up against: the one the workspace window shows,
+ * else the first this Mac trusts. Picking `trustedOrigins()[0]` unconditionally
+ * resolved the workspace against whichever server happened to be listed first,
+ * the wrong one as soon as a self-hosted instance added a second. */
+function setupOrigin(): string {
+  return getWorkspaceOrigins()?.app ?? trustedOrigins()[0] ?? DEFAULT_APP_ORIGIN;
 }
 
 /**
@@ -124,16 +179,16 @@ async function openWorkspace(workspaceId?: string, appOrigin?: string): Promise<
  * Enters the SAME spine as first-run: the workspace step resolves the name from
  * the id (no re-picking), then the folder step asks where it should live.
  *
- * Refused while a flow is already running — that flow's own listener owns the
- * navigation, and superseding it here would abandon work the user is mid-way
- * through. But refusing SILENTLY is its own bug: the bridge awaits this call and
+ * Refused while a flow is already running and still needs the person:
+ * superseding it here would abandon work they are mid-way through. But refusing
+ * SILENTLY is its own bug: the bridge awaits this call and
  * refreshes on resolution, so the page found no new folder and said nothing. The
  * user clicked "connect a folder" and, as far as they could tell, nothing
  * happened. Surfacing the running flow's window instead answers the only question
  * they have — where did my click go — and points them at the work they still have
  * to finish before a second folder can be started.
  */
-async function connectFolderFor(workspaceId: string, origin?: string): Promise<void> {
+async function connectFolderFor(workspaceId: string): Promise<void> {
   if (isOnboarding() && !(await awaitFinishingFlow())) {
     // Onboarding drives the workspace window, so raising that window IS showing the
     // user where their click went. Deliberately not a dialog: the running flow is
@@ -147,14 +202,10 @@ async function connectFolderFor(workspaceId: string, origin?: string): Promise<v
     }
     return;
   }
-  // Prefer the origin the request actually came from — the window that emitted the
-  // sentinel, or the workspace window the page is running in. Falling back to
-  // `trustedOrigins()[0]` unconditionally resolves the workspace against whichever
-  // server happens to be listed first, which is the wrong one as soon as a
-  // self-hosted instance adds a second.
-  const appOrigin = origin ?? trustedOrigins()[0] ?? DEFAULT_APP_ORIGIN;
+  // The request came from the page in the workspace window, so the workspace is
+  // on the server that window shows.
   try {
-    await startOnboarding({ appOrigin, workspaceId });
+    await startOnboarding({ appOrigin: setupOrigin(), workspaceId });
   } catch (err: unknown) {
     console.error("[main] connect folder failed:", err);
     void dialog.showMessageBox({
@@ -177,7 +228,7 @@ function startTray(): void {
       void reauthenticate({ root: dir.root, workspaceId: dir.workspaceId }).catch(
         (err: unknown) => {
           console.error("[main] re-authenticate failed:", err);
-          void dialog.showMessageBox({
+          void showMessageInFront({
             type: "error",
             title: "Treehouse",
             message: "Couldn't re-authenticate that folder",
@@ -186,14 +237,13 @@ function startTray(): void {
         },
       );
     },
-    // "Add a Folder…": re-enter the onboarding spine against the origin this Mac
-    // is already signed in to (falling back to the hosted default), so connecting
-    // a second folder is the same flow as the first rather than a separate one.
+    // "Add a Folder…": re-enter the onboarding spine against the server this Mac
+    // is signed in to, so connecting a second folder is the same flow as the
+    // first rather than a separate one.
     addFolder: () => {
-      const appOrigin = trustedOrigins()[0] ?? DEFAULT_APP_ORIGIN;
-      void startOnboarding({ appOrigin }).catch((err: unknown) => {
+      void startOnboarding({ appOrigin: setupOrigin() }).catch((err: unknown) => {
         console.error("[main] add folder failed:", err);
-        void dialog.showMessageBox({
+        void showMessageInFront({
           type: "error",
           title: "Treehouse",
           message: "Couldn't start connecting another folder",
@@ -201,6 +251,7 @@ function startTray(): void {
         });
       });
     },
+    signedOut: () => void showSignInAfterSignOut(),
   });
 }
 
@@ -253,13 +304,25 @@ async function bootstrap(): Promise<void> {
   appReady = true;
   installE2EDialogs();
   setDevDockIcon();
-  setWorkspaceSentinelHandler(connectFolderFor);
-  // The page's read-and-request bridge. Registered once, before any window opens.
+  // Before any window loads: the workspace window shows the bundled UI.
+  installBundleServer();
+  setBundleHandoffGate(() => !isOnboarding());
+  installSessionWatcher();
+  // The page's read-and-request bridge, and the set-up screen's. Registered once,
+  // before any window opens.
   registerBridgeHandlers({
     connectFolder: connectFolderFor,
     refresh: refreshTray,
+    signOut: signOutOfApp,
+    workspaceWindow: () => {
+      const win = getWorkspaceWindow();
+      const origins = getWorkspaceOrigins();
+      return win && origins ? { webContents: win.webContents, appOrigin: origins.app } : null;
+    },
   });
+  registerOnboardingHandlers();
   startTray();
+  installE2ETray({ entries: trayMenuEntries, click: clickTrayItem });
 
   // Own the shared daemon binary at the stable path: install/upgrade it (signature
   // verified), point launchd there, and repair plist drift an older CLI introduces —
@@ -284,10 +347,12 @@ async function bootstrap(): Promise<void> {
 
   // 1) An interrupted onboarding takes priority — resume to the right screen. If it
   //    ended in an (abandoned) error — e.g. a declined trust for a hostile origin —
-  //    the record was cleared; fall through to the normal entry.
+  //    the record was cleared; fall through to the normal entry. A flow the person
+  //    stopped does not fall through: they closed the window, and opening the
+  //    workspace would put it straight back.
   if (loadOnboarding()) {
-    const step = await resumeOnboarding();
-    if (step !== "error") return;
+    const end = await resumeOnboarding();
+    if (end !== "error") return;
   }
 
   // 2) Returning user with linked folders — open the workspace window signed in.
@@ -355,14 +420,12 @@ app.on("window-all-closed", () => {
 
 // Flush buffered analytics on the way out. Events are batched, so without this
 // the last thing that happened before a quit — often the interesting thing — is
-// the one that never gets reported. `will-quit` runs before the process ends and
-// lets us await the flush.
+// the one that never gets reported. How the quit is held is quit.ts's business.
 //
 // Never for an update restart: that flushes before it starts, and holding its quit
 // once left the app running with no window (see `isQuittingForUpdate`).
-app.on("will-quit", (event) => {
-  if (analyticsFlushed || isQuittingForUpdate()) return;
-  event.preventDefault();
-  analyticsFlushed = true;
-  void shutdownAnalytics().finally(() => app.quit());
+holdQuitFor({
+  pending: analyticsPending,
+  run: shutdownAnalytics,
+  letThrough: isQuittingForUpdate,
 });

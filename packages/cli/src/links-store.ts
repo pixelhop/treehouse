@@ -32,6 +32,10 @@ export interface Link {
    * server has no other way to tell which one a folder belongs to. Absent on
    * legacy links and on CLI-created ones. */
   appOrigin?: string;
+  /** True once the app revoked `keyId` (signing out): the folder can't sync again
+   * until it is connected again, which `addLink` records afresh and so clears
+   * this. Never set when a revoke failed, since that key may still be live. */
+  keyRevoked?: boolean;
 }
 
 /** Optional attribution recorded when the app (or a newer CLI) creates a link. */
@@ -155,4 +159,12 @@ export function relocateLink(oldRoot: string, newRoot: string): boolean {
 
 export function setPaused(root: string, paused: boolean): void {
   saveLinks(loadLinks().map((l) => (l.root === root ? { ...l, paused } : l)));
+}
+
+/** Record that the app revoked these keys (see `Link.keyRevoked`). */
+export function markKeysRevoked(keyIds: readonly string[]): void {
+  if (keyIds.length === 0) return;
+  saveLinks(
+    loadLinks().map((l) => (l.keyId && keyIds.includes(l.keyId) ? { ...l, keyRevoked: true } : l)),
+  );
 }

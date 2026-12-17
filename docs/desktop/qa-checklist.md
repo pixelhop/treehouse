@@ -51,6 +51,14 @@ The daemon's root-liveness guard is unit-tested, but the real Finder path isn't.
 - ☐ No `.treehouse/` directory or `state.json` is recreated at the vacated path.
 - ☐ Move the folder **back** to the original path → sync resumes without re-uploading
   unchanged files. An **empty** directory left at the path does **not** trigger re-attach.
+- ☐ After moving or renaming it back, **create a new file** in the folder → it appears in
+  the workspace within seconds (not after the 5-minute reconcile), while the menu bar says
+  up to date. Repeat once more: rename away and straight back within a second, then add a file.
+- ☐ Copy a few hundred files into the folder and, while they upload, rename the folder in
+  Finder → nothing is deleted from the workspace; rename it back → the rest upload.
+- ☐ Move the synced folder away and put a folder synced to **another**
+  workspace at its path → the menu says a folder from a different workspace is there,
+  and none of its files appear in the first workspace. Put the original back → sync resumes.
 
 ## 3. TCC protected-folder path (U7) **[HW]**
 
@@ -167,13 +175,48 @@ Exactly **one healthy daemon** must survive every combination.
 - ☐ Icon tracks a live session through **transfer → idle/synced**.
 - ☐ Network drop → error/waiting; restore → back to synced with no user action (AE4).
 - ☐ Revoke the workspace key server-side → folder goes **auth-lost** (not endless
-  syncing); the **re-authenticate** action re-enters the grant step.
-- ☐ Kill the daemon → menubar shows **last-known** state from `state.json` + a "start
-  sync" action, no crash.
-- ☐ **Quit (sync continues)** closes the UI but leaves the daemon running; **Pause
-  syncing** stops engines.
+  syncing); the **re-authenticate** action shows **Ready to sync** for that folder, or the
+  app's sign-in first when no one is signed in.
+- ☐ Kill the daemon → every folder reads **Sync isn't running** (never **Up to date**),
+  a paused one still reads **Paused** and one whose key was lost **Sign in needed**, the icon shows the warning glyph, and the menu
+  offers **Start Sync** and no top-level **Pause Syncing**. No crash. Pausing or resuming a folder from the menu while the
+  daemon is down shows the new state straight away.
+- ☐ **Quit (sync continues)** closes the UI and the app exits on the **first** click,
+  with the window open or closed, and leaves the daemon running. `kill <pid>` (SIGTERM)
+  of the app also ends it within a second or two. **Pause syncing** stops engines.
+- ☐ **Dialogs after a menu bar click come to the front.** With Finder in front, choose a
+  folder's **Stop Syncing This Folder…**: the confirmation is in front of Finder, not
+  behind it. The same for **Change Location…**, **Check for Updates…** (its answer), and
+  a failed Re-authenticate or Add a Folder. An update that finished downloading on its
+  own still does not take focus from the app you're in.
+- ☐ A folder macOS won't let Treehouse read (deny it in System Settings > Privacy &
+  Security > Files & Folders) reads **Error** in the menu, a short title. The reason is
+  the first lines of the folder's submenu, wrapped onto a few short lines, not a menu as
+  wide as the screen.
+- ☐ `app.log` holds no `[error]` lines for routine events: a healthy daemon check every
+  five minutes and update checks that found nothing are `[log]` lines.
+- ☐ Sign out from the **menu bar** with a file open in the window → the window goes to
+  sign-in straight away and the file is gone from the screen. The same from a web page
+  (`/plans`). With unsaved changes in the editor, a dialog asks "Discard unsaved
+  changes?": **Cancel** keeps the file on screen to copy, **Discard Changes** goes to
+  sign-in. Swiping back or Cmd-[ doesn't bring the file back. With a set-up flow on
+  screen, the window is left to it. A sign-out that failed ("Couldn't sign out") leaves
+  the window as it was.
 - ☐ Sign out → opening the workspace window **prompts for sign-in again** (partition
-  cleared) and local files are intact (AE2).
+  cleared) and local files are intact (AE2). Every folder shows **Paused**, and signing
+  in again as anyone leaves them paused. Each one's menu says **Resume Syncing…**:
+  choosing it goes straight to giving the folder a new key (sign-in first when signed
+  out) and the folder syncs, without ever showing **Sign in needed**. The main menu's
+  **Resume Syncing…** does that for one folder and resumes the ordinarily paused ones.
+  Signing out a second time doesn't warn that keys are still active, and **Stop Syncing
+  This Folder…** works on a signed-out folder. A folder whose key couldn't be revoked
+  still says **Resume Syncing**, without the dots.
+- ☐ Labels with "&" keep it: a folder named `R&D` reads **R&D** in the menu bar, and a
+  folder macOS won't let Treehouse read says "Privacy & Security > Files & Folders".
+- ☐ **Quit with a dialog open.** Leave **Stop Syncing This Folder…**'s confirmation
+  open and choose Quit. Known to fail today: the app stays running, also once the
+  dialog is closed. macOS runs a dialog with no window behind it in a loop of its own,
+  and Electron's quit doesn't finish from inside that loop. Record what you see.
 - ☐ **Show Logs in Finder** opens `~/Library/Logs/Treehouse/`, which holds `daemon.log`,
   `app.log` and (once the updater has run) `updater.log`. Double-clicking a `.log` opens
   it in Console.app.
@@ -192,9 +235,10 @@ Exactly **one healthy daemon** must survive every combination.
 
 ## 10. The onboarding spine — workspace → folder → connect **[HW]**
 
-The step logic is unit-tested; the Electron glue around it is not. The workspace step
-is a REMOTE web page driven by the shell, and the folder step is a native dialog, so
-everything below only exists once both halves are running together.
+The step logic is unit-tested and the e2e harness drives the rest unpackaged. Every
+screen is the app's own `/setup` page, shown from the step the main process publishes;
+the folder step and every error, Retry and cancel are native dialogs. The items below
+need a packaged build or a person looking.
 
 **Workspace step**
 
@@ -205,11 +249,14 @@ everything below only exists once both halves are running together.
   empty list.
 - ☐ Invite / deep-link path: the step does **not** ask which workspace — it resolves the
   name for the one already chosen and moves on.
-- ☐ Picking a workspace the account **cannot access** (e.g. a hand-edited sentinel URL)
-  fails with an access error and creates **no folder**. The id off the sentinel is a
-  hint, not proof — this verifies the re-resolution actually gates it.
+- ☐ Picking a workspace the account **cannot access** (e.g. a `treehouse://open` link
+  for someone else's workspace) fails with "You don't have access to that workspace yet"
+  and creates **no folder**. The page's choice is a hint, not proof: main checks it with
+  the API before using it.
 - ☐ Closing the window mid-step, or a superseding deep link, aborts cleanly — no orphan
-  folder, no wedged flow.
+  folder, no wedged flow. Closing it at sign-in, the workspace choice or **Ready to
+  sync** ends setup quietly and the window stays closed; quitting instead resumes at that
+  step on the next launch.
 
 **Folder step**
 
@@ -217,8 +264,15 @@ everything below only exists once both halves are running together.
   **`~/Treehouse/Workspace` or `Workspace 2` must never appear** — that is the defect
   this spine exists to fix.
 - ☐ Choosing a different folder syncs **that** folder, not the default.
+- ☐ With no `~/Treehouse` yet, the picker **opens on** `~/Treehouse/<Name>` (its top
+  line names it as the suggestion), not on Documents, and **Sync here** with nothing
+  else chosen syncs that folder. (Before 0.1.12 macOS ignored the not-yet-made folder
+  and opened Documents.)
 - ☐ **Cancelling** the picker ends setup quietly: no "Setup didn't finish" dialog, no
-  folder created, and the window shows the workspace. (Changed 2026-10-12. Cancel used
+  folder created (nor `~/Treehouse`, if setup made it), and the window shows the
+  workspace. Choosing another folder also removes the suggested one if setup made it.
+  Quitting while the picker is open may leave the empty suggested folder; the next
+  set-up suggests that same folder, not "<Name> 2". (Changed 2026-10-12. Cancel used
   to fall back to the default folder and sync anyway.)
 - ☐ Choosing a folder that already contains files is **refused with an explanation**,
   offering **Choose another** or **Use the suggested folder**. (Bootstrap pushes
@@ -246,8 +300,14 @@ everything below only exists once both halves are running together.
 
 **End to end**
 
-- ☐ Time a create-path run: workspace → folder → approve → syncing, **under three
+- ☐ Time a create-path run: workspace → folder → **Ready to sync** → done, **under three
   minutes** unassisted, by someone who didn't build it.
+- ☐ **Against the deployed server.** A packaged build completes setup against
+  production: the key appears in the workspace's API keys as "Treehouse Desktop", with
+  the limits chosen on **Ready to sync**.
+- ☐ When setup needs a decision while the window is behind another app (a Retry dialog,
+  the folder picker after a deep link), the window **comes to the front** and the dialog
+  is a sheet on it.
 - ☐ Relaunch mid-flow at each step and confirm it resumes to the same step — including
   after the workspace step but before the folder exists.
 
@@ -277,7 +337,8 @@ losing before it is done on a real one.
   guard is what makes a half-moved tree safe from delete-propagation; verify it held.
 - ☐ "Stop Syncing This Folder…" confirms first; files remain on disk **and** in the
   workspace.
-- ☐ "Add a Folder…" re-enters onboarding, including from a zero-folder menu.
+- ☐ "Add a Folder…" re-enters onboarding on the app's `/setup` screen, including from a
+  zero-folder menu.
 
 ## 12. App icon + identity **[HW]**
 
@@ -345,7 +406,7 @@ because CDP can't reach them.
   and every menu item still works (§8).
 - ☐ **Native dialogs start in the right place.** Since Electron 43 a file dialog with no
   `defaultPath` opens in ~/Downloads. Change Location… must open in the folder's
-  current parent, and the onboarding picker must preselect `~/Treehouse/<workspace>`.
+  current parent, and the onboarding picker must open on `~/Treehouse/<workspace>`.
 - ☐ **launchd and Finder.** §4 (autostart across restart) and §5 (app in Trash) still
   hold. The daemon is a separate Node SEA binary and did not change with Electron, but
   the app that installs it did.
@@ -364,6 +425,63 @@ itself can't be reached over CDP, so these need a person looking at it.
 - ☐ Delete a file and add a new one. Each gets its own line, and neither repeats.
 - ☐ The folder's own state still reads **Up to date**, and the notice is gone a
   day later.
+
+## 12b. The bundled workspace UI **[HW]**
+
+The workspace window shows the UI packaged inside the app (`treehouse-app://app`), not
+the deployed web app. The e2e harness covers it unpackaged (`e2e-harness.md`). These
+need the packaged app, Finder or the Dock.
+
+- ☐ **It is in the package.** `Treehouse.app/Contents/Resources/ui/200.html` exists, and
+  after sign-in the workspace renders. **Copy link** gives an `https://` web address,
+  and the API-keys panel shows the real server address, never `treehouse-app://`.
+- ☐ **Against the deployed server.** A packaged build signs in, lists files, saves an
+  edit and loads images against production. The forwarder sends the web app's origin to
+  the API, so a server whose `APP_URL` does not list that origin refuses it.
+- ☐ **Downloads.** The Download button saves the file to ~/Downloads without a dialog,
+  a second download of the same name becomes `name (1).ext`, the Dock's Downloads stack
+  bounces when it finishes, and the window stays where it was. A download that fails
+  (the file deleted elsewhere first, or the network off) shows a "That download didn't
+  work." dialog and the window still stays where it was.
+- ☐ **Billing and external links** open in the default browser, not in the app window.
+- ☐ **Self-hosted server.** Against a self-hosted instance the bundle signs in and its
+  links and API-keys snippets name that instance, not trytree.house.
+- ☐ **Out-of-date app.** Against a server whose `/api/health` reports a `minClient`
+  above the app's level, the window shows "Update Treehouse to carry on", naming the
+  server's host and pointing at the update item in the menubar menu. That item, whatever
+  its label then says ("Up to date (…)", "Check for Updates…", "Restart to update to …"),
+  installs the new version, and after the restart the workspace opens.
+- ☐ **Out-of-date server.** Against a server below the app's minimum level, the window
+  shows "This server needs updating", naming the host. After the server is updated,
+  **Try again** opens the workspace.
+- ☐ **Signing out in the window updates the menu bar.** Sign out from the sidebar's
+  account menu with a folder syncing. The window goes to sign-in at once, with no
+  prompt, and the menu bar then shows each folder as **Paused**. Sign out from a web
+  page in the window (an invite, `/plans`): a native dialog asks "Sign out of
+  Treehouse?" first. **Cancel** leaves the page signed in and the folders syncing;
+  **Sign Out** ends the same way as the sidebar's.
+- ☐ **A key that could not be revoked is reported.** With a folder whose key the app
+  cannot revoke (its `.treehouse/config.json` made unreadable, or the server refusing
+  the revocation), sign out from the window or the menu bar. A native dialog says
+  "Signed out, but some access keys are still active" and how many; after **OK** the
+  window is on sign-in and the folder is paused. The CDP harness sees the dialog only
+  through its mailbox, so check its wording, buttons and focus on a packaged build.
+- ☐ **A sign-out that could not finish says so.** This needs a failure arranged in the
+  app's own files (the links registry made unwritable), so it is rarely worth the
+  set-up: sign out from the window. A native dialog says "Couldn't sign out", and after
+  **OK** the window is still on the workspace, not on sign-in.
+- ☐ **No server, no sign-out.** Turn the network off with the workspace open, then
+  quit and reopen the app. The window opens and shows "Can't reach Treehouse", naming
+  the server, not sign-in, and no folder is paused. Close the window: the Dock icon and
+  the menu bar's **Open Workspace** open it again on the same screen. Turn the network
+  on: within about ten seconds, without a click or a focus change, it carries on to the
+  workspace (signed in) or to sign-in (signed out).
+- ☐ **No server and nothing to fall back on.** With only folders that don't record
+  their server (connected with the CLI), the same launch shows a native "Can't reach
+  Treehouse" dialog naming the server, in front of other apps, instead of nothing.
+- ☐ **Two servers.** With folders linked on two servers and one server's workspace open,
+  choosing a folder on the other server from the menubar replaces the window, and the
+  workspace that opens loads its files (its requests go to its own server).
 
 ## Credential-gated verifications (feed from U11)
 

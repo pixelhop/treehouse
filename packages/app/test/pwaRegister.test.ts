@@ -1,44 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  makeReloadCoordinator,
-  makeUpdateActivator,
-  shouldRegisterServiceWorker,
-} from "../app/utils/pwa";
+import { makeReloadCoordinator, makeUpdateActivator } from "../app/utils/pwa";
 
-// The gate that keeps the PWA service worker out of the desktop shell. If it
-// regressed to true under an Electron UA, the shell would grow a second,
-// SW-cached update path and show the previous build on first launch after a
-// deploy — silently.
-
-const SHELL =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.191 Electron/33.4.11 TreehouseDesktop/1.0.0 Safari/537.36";
-const BARE_ELECTRON =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.191 Electron/33.4.11 Safari/537.36";
-const CHROME =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-
-describe("shouldRegisterServiceWorker", () => {
-  it("registers in a normal browser with the API available", () => {
-    expect(shouldRegisterServiceWorker(CHROME, true)).toBe(true);
-  });
-
-  it("never registers inside the desktop shell (branded UA)", () => {
-    expect(shouldRegisterServiceWorker(SHELL, true)).toBe(false);
-  });
-
-  it("never registers under a bare Electron UA (pre-branding shells)", () => {
-    expect(shouldRegisterServiceWorker(BARE_ELECTRON, true)).toBe(false);
-  });
-
-  it("skips browsers without the serviceWorker API", () => {
-    expect(shouldRegisterServiceWorker(CHROME, false)).toBe(false);
-  });
-
-  it("a missing UA is not the shell — the API decides", () => {
-    expect(shouldRegisterServiceWorker(null, true)).toBe(true);
-    expect(shouldRegisterServiceWorker(undefined, false)).toBe(false);
-  });
-});
 describe("makeUpdateActivator", () => {
   const RECHECK = 30_000;
 

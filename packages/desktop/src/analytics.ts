@@ -7,10 +7,10 @@ import { PostHog } from "posthog-node";
 // Analytics for the SHELL ONLY.
 //
 // The workspace window renders the remote web app, which runs its own PostHog
-// (packages/app/app/plugins/posthog.client.ts) — everything the user does inside
+// (packages/workspace-ui/app/plugins/posthog.client.ts) — everything the user does inside
 // the workspace is already covered and must NOT be double-counted here. What is
 // otherwise completely invisible is the native shell around it: onboarding that
-// dies at the device-grant step, a sync daemon that crashes on launch, an update
+// dies at the grant step, a sync daemon that crashes on launch, an update
 // that never installs. Those are the events this file exists for.
 //
 // Three rules, in descending order of how badly it goes if they are broken:
@@ -130,6 +130,12 @@ export function identifyUser(userId: string): void {
   } catch {
     // See rule 3.
   }
+}
+
+/** Whether anything may be waiting to be sent: a client exists only once an
+ * event was tracked with a key baked in. */
+export function analyticsPending(): boolean {
+  return client !== null;
 }
 
 /** Flush buffered events before the process exits. */

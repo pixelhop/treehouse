@@ -9,7 +9,7 @@ import {
   inviteView,
   type DetectedArch,
   type DetectedOS,
-} from "~/utils/desktopApp";
+} from "#workspace-ui/utils/desktopApp";
 
 // Accept a shareable workspace invite. Logged-out users sign in first (auth
 // middleware), then land back here to join. Accepting adds them to the
@@ -52,9 +52,9 @@ const detectedOS: DetectedOS =
       });
 // Inside the desktop app there is nothing to download and no deep link to fire —
 // the shell is already here. Client-only, so it settles after mount.
-const inShell = ref(false);
+const offersDesktopApp = ref(true);
 onMounted(() => {
-  inShell.value = isDesktopShell();
+  offersDesktopApp.value = usePlatform().offersDesktopApp;
 });
 
 const support = computed(() => desktopAppSupport(detectedOS, osArch.value));
@@ -213,7 +213,7 @@ function openApp() {
             class="success-text mt-2 max-w-sm text-[15px] leading-relaxed text-fg-muted"
             style="--d: 90ms"
           >
-            <template v-if="inShell">
+            <template v-if="!offersDesktopApp">
               Choose <span class="font-medium text-fg">Add a Folder…</span> from the Treehouse icon
               in your menu bar to sync this workspace to a folder on this Mac.
             </template>
@@ -225,7 +225,7 @@ function openApp() {
           </p>
 
           <!-- Already in the app: no download, no deep link — just go to the files. -->
-          <template v-if="inShell">
+          <template v-if="!offersDesktopApp">
             <button
               type="button"
               class="success-text mt-8 w-full max-w-xs rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-accent-fg transition hover:bg-accent/90"

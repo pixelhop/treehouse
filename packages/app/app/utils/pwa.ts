@@ -1,23 +1,5 @@
-// The service-worker registration decision, as a pure function so the
-// branches are unit-testable (the Nuxt plugin wrapping it is not).
-// From `shared`, not `~/`: this util is imported by plain unit tests, where the
-// Nuxt alias does not resolve.
-import { isDesktopShellUserAgent } from "shared";
-
-/**
- * Whether this page should register the PWA service worker.
- *
- * False inside the desktop shell — Electron has its own update story, and a SW
- * would add a second, cached one (first launch after a deploy would show the
- * previous build). False when the browser has no serviceWorker API at all.
- */
-export function shouldRegisterServiceWorker(
-  userAgent: string | null | undefined,
-  hasServiceWorkerApi: boolean,
-): boolean {
-  if (isDesktopShellUserAgent(userAgent)) return false;
-  return hasServiceWorkerApi;
-}
+// The service-worker update policy, as pure functions so the branches are
+// unit-testable (the Nuxt plugin wrapping them is not).
 
 /** The one thing the activator needs from a waiting ServiceWorker. */
 export interface WaitingWorkerLike {
