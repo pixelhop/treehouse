@@ -124,6 +124,8 @@ function changeRole(userId: string, role: string) {
       <SeatCostNote class="mt-2" :billing="ws.usage.value?.billing" />
     </div>
 
+    <MembersInviteBox />
+
     <div
       v-if="error"
       class="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger"

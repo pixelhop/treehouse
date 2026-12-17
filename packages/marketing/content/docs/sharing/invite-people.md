@@ -4,7 +4,7 @@ navTitle: Invite people
 description: Bring people into a workspace with an invite link, choose who can edit and who can only view, and remove them when they're done.
 type: how-to
 position: 1
-updated: 2026-10-30
+updated: 2026-12-16
 plans: [grove, forest]
 related:
   - /docs/sharing/share-links
@@ -20,11 +20,13 @@ An invite link joins someone to one workspace: the one you create it from. Your 
 
 ## Steps
 
-1. Open the account menu at the bottom of the sidebar and choose **Dashboard**.
-2. Check the workspace switcher shows the workspace you want to invite people to. The card reads **Invite someone to** followed by its name.
-3. Under **They can**, choose **edit files** or **view and comment only**. The second joins them as a [Viewer](#roles).
+1. Check the workspace switcher shows the workspace you want to invite people to.
+2. Open the account menu at the bottom of the sidebar and choose **Members**. The panel reads **Who can see** followed by the workspace's name.
+3. Under **Invite people**, next to **They can**, choose **edit files** or **view and comment only**. The second joins them as a [Viewer](#roles).
 4. Select **Create invite link**.
 5. Select **Copy** and send the link to your teammate however you like.
+
+The **Dashboard** has the same controls on its **Invite someone to** card, if you're already there.
 
 ![The Dashboard's invite card, showing a new invite link with a Copy button and its expiry date](/docs/images/invite-link.webp)
 
@@ -34,7 +36,7 @@ Under the link you'll see **Expires** with a date, and "Anyone with the link can
 - can be used by any number of people until it expires;
 - gives each person who joins the role you chose when you created it.
 
-Any member of the workspace can create one, except Viewers. Select **Create another** for a fresh link, for example to give each person their own.
+Any member of the workspace can create one, except Viewers, who don't see **Invite people** at all. Select **Create another** for a fresh link, for example to give each person their own.
 
 ::callout{type="warning"}
 Treat an invite link like a key. There's currently no way to list or cancel outstanding links in the app, so anyone who has one can join until it expires 7 days after you created it.
@@ -88,7 +90,7 @@ Only owners and admins can do this, and it takes effect straight away, including
 
 Open the account menu and choose **Members** to see **Who can see** the workspace and each person's role.
 
-![The Members panel, listing each member with their role and a Remove button](/docs/images/members.webp)
+![The Members panel, with an Invite people box above the list of members, each with their role and a Remove button](/docs/images/members.webp)
 
 Owners and admins see **Remove** next to people they can remove. An admin can't remove an owner, only an owner can, and a workspace always keeps at least one owner. You'll be asked to confirm: "They'll lose access to its files, and any folder they sync from it will stop syncing."
 
@@ -111,4 +113,4 @@ The workspace is on Seedling, which allows one member. An owner or admin can [up
 
 ### My teammate's link says it has expired. What now?
 
-Links last 7 days. Create a new one from the **Dashboard** and send that instead.
+Links last 7 days. Create a new one from **Members** or the **Dashboard** and send that instead.
