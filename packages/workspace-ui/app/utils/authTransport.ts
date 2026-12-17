@@ -18,7 +18,10 @@ export interface AuthTransport {
 }
 
 function rewrite(url: string, base: string): string {
-  return url.startsWith(PLACEHOLDER_BASE) ? `${base}${url.slice(PLACEHOLDER_BASE.length)}` : url;
+  // With the slash, so a longer host that only starts like the placeholder isn't it.
+  return url.startsWith(`${PLACEHOLDER_BASE}/`)
+    ? `${base}${url.slice(PLACEHOLDER_BASE.length)}`
+    : url;
 }
 
 export function authTransport(apiUrl: string, fetchImpl: typeof fetch = fetch): AuthTransport {
