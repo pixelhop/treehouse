@@ -132,6 +132,12 @@ export function identifyUser(userId: string): void {
   }
 }
 
+/** Whether anything may be waiting to be sent: a client exists only once an
+ * event was tracked with a key baked in. */
+export function analyticsPending(): boolean {
+  return client !== null;
+}
+
 /** Flush buffered events before the process exits. */
 export async function shutdownAnalytics(): Promise<void> {
   try {

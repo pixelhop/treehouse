@@ -240,6 +240,48 @@ describe("runSignOut (U3, AE2)", () => {
     expect(loadLinks().every((l) => l.paused)).toBe(true);
   });
 
+  it("records on each link whose key it revoked that the key is gone", async () => {
+    const a = folderLinkedApp("KA");
+    const b = folderLinkedApp("KB");
+    addLink(a, "ws-a", { origin: "app", account: "u", keyId: "KA" });
+    addLink(b, "ws-b", { origin: "app", account: "u", keyId: "KB" });
+
+    await runSignOut({
+      revokeKey: (id) => (id === "KB" ? Promise.reject(new Error("network")) : Promise.resolve()),
+    });
+
+    const links = loadLinks();
+    expect(links.find((l) => l.root === a)?.keyRevoked).toBe(true);
+    // A failed revoke may have left the key live: nothing is recorded.
+    expect(links.find((l) => l.root === b)?.keyRevoked).toBeUndefined();
+  });
+
+  it("doesn't revoke a key it already revoked, so a second sign-out is clean", async () => {
+    const a = folderLinkedApp("KA");
+    addLink(a, "ws-a", { origin: "app", account: "u", keyId: "KA" });
+    await runSignOut({ revokeKey: () => Promise.resolve() });
+
+    // Signed out, the session that could revoke is gone: asking again fails.
+    const asked: string[] = [];
+    const res = await runSignOut({
+      revokeKey: (id) => (asked.push(id), Promise.reject(new Error("HTTP 401"))),
+    });
+
+    expect(asked).toEqual([]);
+    expect(res.failedKeyIds).toEqual([]);
+    expect(res.pausedRoots).toEqual([a]);
+  });
+
+  it("connecting the folder again clears the record", async () => {
+    const a = folderLinkedApp("KA");
+    addLink(a, "ws-a", { origin: "app", account: "u", keyId: "KA" });
+    await runSignOut({ revokeKey: () => Promise.resolve() });
+
+    addLink(a, "ws-a", { origin: "app", account: "u", keyId: "KA2" });
+
+    expect(loadLinks()[0].keyRevoked).toBeUndefined();
+  });
+
   it("a revoke that throws synchronously doesn't abort the sign-out", async () => {
     const a = folderLinkedApp("KA");
     const b = folderLinkedApp("KB");

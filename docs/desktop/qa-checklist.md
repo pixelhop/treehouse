@@ -177,13 +177,46 @@ Exactly **one healthy daemon** must survive every combination.
 - ☐ Revoke the workspace key server-side → folder goes **auth-lost** (not endless
   syncing); the **re-authenticate** action shows **Ready to sync** for that folder, or the
   app's sign-in first when no one is signed in.
-- ☐ Kill the daemon → menubar shows **last-known** state from `state.json` + a "start
-  sync" action, no crash.
-- ☐ **Quit (sync continues)** closes the UI but leaves the daemon running; **Pause
-  syncing** stops engines.
+- ☐ Kill the daemon → every folder reads **Sync isn't running** (never **Up to date**),
+  a paused one still reads **Paused** and one whose key was lost **Sign in needed**, the icon shows the warning glyph, and the menu
+  offers **Start Sync** and no top-level **Pause Syncing**. No crash. Pausing or resuming a folder from the menu while the
+  daemon is down shows the new state straight away.
+- ☐ **Quit (sync continues)** closes the UI and the app exits on the **first** click,
+  with the window open or closed, and leaves the daemon running. `kill <pid>` (SIGTERM)
+  of the app also ends it within a second or two. **Pause syncing** stops engines.
+- ☐ **Dialogs after a menu bar click come to the front.** With Finder in front, choose a
+  folder's **Stop Syncing This Folder…**: the confirmation is in front of Finder, not
+  behind it. The same for **Change Location…**, **Check for Updates…** (its answer), and
+  a failed Re-authenticate or Add a Folder. An update that finished downloading on its
+  own still does not take focus from the app you're in.
+- ☐ A folder macOS won't let Treehouse read (deny it in System Settings > Privacy &
+  Security > Files & Folders) reads **Error** in the menu, a short title. The reason is
+  the first lines of the folder's submenu, wrapped onto a few short lines, not a menu as
+  wide as the screen.
+- ☐ `app.log` holds no `[error]` lines for routine events: a healthy daemon check every
+  five minutes and update checks that found nothing are `[log]` lines.
+- ☐ Sign out from the **menu bar** with a file open in the window → the window goes to
+  sign-in straight away and the file is gone from the screen. The same from a web page
+  (`/plans`). With unsaved changes in the editor, a dialog asks "Discard unsaved
+  changes?": **Cancel** keeps the file on screen to copy, **Discard Changes** goes to
+  sign-in. Swiping back or Cmd-[ doesn't bring the file back. With a set-up flow on
+  screen, the window is left to it. A sign-out that failed ("Couldn't sign out") leaves
+  the window as it was.
 - ☐ Sign out → opening the workspace window **prompts for sign-in again** (partition
   cleared) and local files are intact (AE2). Every folder shows **Paused**, and signing
-  in again as anyone leaves them paused until Re-authenticate or Resume Syncing.
+  in again as anyone leaves them paused. Each one's menu says **Resume Syncing…**:
+  choosing it goes straight to giving the folder a new key (sign-in first when signed
+  out) and the folder syncs, without ever showing **Sign in needed**. The main menu's
+  **Resume Syncing…** does that for one folder and resumes the ordinarily paused ones.
+  Signing out a second time doesn't warn that keys are still active, and **Stop Syncing
+  This Folder…** works on a signed-out folder. A folder whose key couldn't be revoked
+  still says **Resume Syncing**, without the dots.
+- ☐ Labels with "&" keep it: a folder named `R&D` reads **R&D** in the menu bar, and a
+  folder macOS won't let Treehouse read says "Privacy & Security > Files & Folders".
+- ☐ **Quit with a dialog open.** Leave **Stop Syncing This Folder…**'s confirmation
+  open and choose Quit. Known to fail today: the app stays running, also once the
+  dialog is closed. macOS runs a dialog with no window behind it in a loop of its own,
+  and Electron's quit doesn't finish from inside that loop. Record what you see.
 - ☐ **Show Logs in Finder** opens `~/Library/Logs/Treehouse/`, which holds `daemon.log`,
   `app.log` and (once the updater has run) `updater.log`. Double-clicking a `.log` opens
   it in Console.app.
@@ -231,8 +264,15 @@ need a packaged build or a person looking.
   **`~/Treehouse/Workspace` or `Workspace 2` must never appear** — that is the defect
   this spine exists to fix.
 - ☐ Choosing a different folder syncs **that** folder, not the default.
+- ☐ With no `~/Treehouse` yet, the picker **opens on** `~/Treehouse/<Name>` (its top
+  line names it as the suggestion), not on Documents, and **Sync here** with nothing
+  else chosen syncs that folder. (Before 0.1.12 macOS ignored the not-yet-made folder
+  and opened Documents.)
 - ☐ **Cancelling** the picker ends setup quietly: no "Setup didn't finish" dialog, no
-  folder created, and the window shows the workspace. (Changed 2026-10-12. Cancel used
+  folder created (nor `~/Treehouse`, if setup made it), and the window shows the
+  workspace. Choosing another folder also removes the suggested one if setup made it.
+  Quitting while the picker is open may leave the empty suggested folder; the next
+  set-up suggests that same folder, not "<Name> 2". (Changed 2026-10-12. Cancel used
   to fall back to the default folder and sync anyway.)
 - ☐ Choosing a folder that already contains files is **refused with an explanation**,
   offering **Choose another** or **Use the suggested folder**. (Bootstrap pushes
@@ -366,7 +406,7 @@ because CDP can't reach them.
   and every menu item still works (§8).
 - ☐ **Native dialogs start in the right place.** Since Electron 43 a file dialog with no
   `defaultPath` opens in ~/Downloads. Change Location… must open in the folder's
-  current parent, and the onboarding picker must preselect `~/Treehouse/<workspace>`.
+  current parent, and the onboarding picker must open on `~/Treehouse/<workspace>`.
 - ☐ **launchd and Finder.** §4 (autostart across restart) and §5 (app in Trash) still
   hold. The daemon is a separate Node SEA binary and did not change with Electron, but
   the app that installs it did.
@@ -431,9 +471,14 @@ need the packaged app, Finder or the Dock.
   set-up: sign out from the window. A native dialog says "Couldn't sign out", and after
   **OK** the window is still on the workspace, not on sign-in.
 - ☐ **No server, no sign-out.** Turn the network off with the workspace open, then
-  quit and reopen the app. The window shows "Can't reach Treehouse", naming the server,
-  not sign-in, and no folder is paused. Turn the network on and bring the window to
-  the front: it carries on to the workspace without a click.
+  quit and reopen the app. The window opens and shows "Can't reach Treehouse", naming
+  the server, not sign-in, and no folder is paused. Close the window: the Dock icon and
+  the menu bar's **Open Workspace** open it again on the same screen. Turn the network
+  on: within about ten seconds, without a click or a focus change, it carries on to the
+  workspace (signed in) or to sign-in (signed out).
+- ☐ **No server and nothing to fall back on.** With only folders that don't record
+  their server (connected with the CLI), the same launch shows a native "Can't reach
+  Treehouse" dialog naming the server, in front of other apps, instead of nothing.
 - ☐ **Two servers.** With folders linked on two servers and one server's workspace open,
   choosing a folder on the other server from the menubar replaces the window, and the
   workspace that opens loads its files (its requests go to its own server).

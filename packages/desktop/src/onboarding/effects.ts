@@ -39,6 +39,7 @@ import {
   type OnboardingEffects,
 } from "./machine";
 import { type Flow, showFolderSuggestion, showSetup, stopOnClose, waitForAnswer } from "./screen";
+import { makeForPicker } from "./suggested-folder";
 import { rememberTrustedOrigin } from "./state";
 
 // The REAL Electron/fs/HTTP wiring behind the onboarding machine's effects. Kept
@@ -119,42 +120,45 @@ async function revokeKey(apiOrigin: string, keyId: string): Promise<void> {
   }
 }
 
+interface PickOptions {
+  workspaceName: string;
+  parent: BrowserWindow | null;
+  isReclaimable: (p: string) => boolean;
+}
+
 /**
- * Native folder picker, defaulted to the suggested path. Returns the chosen path,
- * or null when the user keeps the default (cancel) — cancelling the picker must
- * fall back to the sensible default, never wedge or abandon onboarding.
+ * Native folder picker, open on the suggested folder. Returns the folder the
+ * person chose instead, or null to use the suggestion. Cancelling throws
+ * `FolderPickCancelledError` and leaves no folder behind.
  *
  * A chosen folder that already holds files is refused and re-asked: bootstrap sync
  * pushes everything local, so adopting a populated folder would upload unrelated
  * personal documents into a shared workspace.
  */
-async function pickFolder(
-  suggested: string,
-  opts: {
-    workspaceName: string;
-    parent: BrowserWindow | null;
-    isReclaimable: (p: string) => boolean;
-  },
-): Promise<string | null> {
+async function pickFolder(suggested: string, opts: PickOptions): Promise<string | null> {
   for (;;) {
     const options: Electron.OpenDialogOptions = {
       title: `Choose where “${opts.workspaceName}” lives`,
       // macOS shows `message` at the top of the panel — the one place that can
       // say WHICH workspace this is for. The title alone is invisible on a sheet.
-      message: `Choose where “${opts.workspaceName}” syncs on this Mac. Treehouse suggests the folder that's selected.`,
+      message: `Choose where “${opts.workspaceName}” syncs on this Mac. Treehouse suggests “${basename(suggested)}”, the folder that's open.`,
       defaultPath: suggested,
       buttonLabel: "Sync here",
       properties: ["openDirectory", "createDirectory"],
     };
-    // Attached to the workspace window as a sheet, so it opens in front of it and
-    // reads as belonging to the step on screen rather than floating free.
-    const { canceled, filePaths } = opts.parent
-      ? await dialog.showOpenDialog(opts.parent, options)
-      : await dialog.showOpenDialog(options);
-    const chosen = filePaths[0];
+    // Made so the panel opens on it, and taken away again unless it's chosen.
+    // Before the choice is judged: left there, it would make an otherwise empty
+    // ~/Treehouse count as holding something.
+    const undo = makeForPicker(suggested);
+    let chosen: string | undefined;
+    try {
+      chosen = await askForFolder(opts.parent, options);
+    } finally {
+      if (chosen !== suggested) undo(chosen);
+    }
     // Cancel means cancel. It used to mean "use the default" — so the one button
     // that looks like "not now" created a folder and started syncing anyway.
-    if (canceled || !chosen) throw new FolderPickCancelledError();
+    if (!chosen) throw new FolderPickCancelledError();
     if (chosen === suggested) return null;
 
     const rejection = checkOverride(chosen, {
@@ -187,6 +191,19 @@ async function pickFolder(
       : await dialog.showMessageBox(refusal);
     if (response === 1) return null;
   }
+}
+
+/** Show the folder panel; undefined when it was cancelled. Attached to the
+ * workspace window as a sheet, so it opens in front of it and reads as belonging
+ * to the step on screen rather than floating free. */
+async function askForFolder(
+  parent: BrowserWindow | null,
+  options: Electron.OpenDialogOptions,
+): Promise<string | undefined> {
+  const { canceled, filePaths } = parent
+    ? await dialog.showOpenDialog(parent, options)
+    : await dialog.showOpenDialog(options);
+  return canceled ? undefined : filePaths[0];
 }
 
 /** A message box attached to the window as a sheet when there is one. */

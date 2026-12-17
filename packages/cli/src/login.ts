@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { ensureDaemonRunning } from "./commands";
 import { isDaemonAlive } from "./daemon";
 import { sendIpc } from "./ipc";
-import { addLink, appOwnedLinks, setPaused } from "./links-store";
+import { addLink, appOwnedLinks, markKeysRevoked, setPaused } from "./links-store";
 import { saveConfig } from "./write-config";
 
 // Device-code onboarding (the terminal half). Starts a device authorization,
@@ -234,7 +234,12 @@ export async function runSignOut(
   if (opts.reload !== false && isDaemonAlive()) await sendIpc({ cmd: "reload" });
 
   const timeoutMs = opts.revokeTimeoutMs ?? REVOKE_TIMEOUT_MS;
-  const keyIds = owned.map((l) => l.keyId).filter((id): id is string => Boolean(id));
+  // A key this Mac already revoked is gone: asking again, now signed out, can
+  // only fail, and would report it as still active.
+  const keyIds = owned
+    .filter((l) => !l.keyRevoked)
+    .map((l) => l.keyId)
+    .filter((id): id is string => Boolean(id));
   const outcomes = await Promise.allSettled(
     keyIds.map((id) => withTimeout(() => opts.revokeKey(id), timeoutMs)),
   );
@@ -246,5 +251,6 @@ export async function runSignOut(
     if (o.status === "fulfilled") revokedKeyIds.push(keyIds[i]);
     else failedKeyIds.push(keyIds[i]);
   });
+  markKeysRevoked(revokedKeyIds);
   return { pausedRoots, revokedKeyIds, failedKeyIds };
 }

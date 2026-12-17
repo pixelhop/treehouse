@@ -2,13 +2,7 @@ import { basename } from "node:path";
 import { relocateFolder } from "cli/src/relocate";
 import { loadLinks } from "cli/src/links-store";
 import { dialog, ipcMain, type IpcMainInvokeEvent, shell } from "electron";
-import {
-  BRIDGE_CHANNELS,
-  type BridgeFolder,
-  isValidWorkspaceId,
-  oneAtATime,
-  signOutRequester,
-} from "./bridge";
+import { BRIDGE_CHANNELS, type BridgeFolder, isValidWorkspaceId, signOutRequester } from "./bridge";
 import { promptForNewLocation } from "./relocate-prompt";
 
 // The main-process half of the bridge. The page can ASK for these; it cannot do
@@ -34,8 +28,9 @@ export interface BridgeActions {
   connectFolder(workspaceId: string): Promise<void>;
   /** Refresh the tray after the registry changes. */
   refresh(): Promise<void>;
-  /** Sign out of the app, as the menu bar's "Sign Out" does. Whether it finished. */
-  signOut(): Promise<boolean>;
+  /** Sign out of the app, as the menu bar's "Sign Out" does, asking `confirm`
+   * first when given. Whether it finished. One at a time, menu bar included. */
+  signOut(confirm?: () => Promise<boolean>): Promise<boolean>;
   /** The workspace window and the web app origin it was opened for, or null. */
   workspaceWindow(): { webContents: Electron.WebContents; appOrigin: string } | null;
 }
@@ -70,8 +65,8 @@ async function confirmSignOut(): Promise<boolean> {
     title: "Treehouse",
     message: "Sign out of Treehouse?",
     detail:
-      "Every folder this app syncs will stop syncing until you sign in again. " +
-      "Your files stay where they are.",
+      "Every folder this app syncs will stop syncing. Signing in again doesn't " +
+      "start them again: you resume each one when you're ready. Your files stay where they are.",
     buttons: ["Sign Out", "Cancel"],
     defaultId: 0,
     cancelId: 1,
@@ -142,19 +137,16 @@ export function registerBridgeHandlers(actions: BridgeActions): void {
   // does. A web page in the window is remote content, so it gets what every
   // other request from a page gets: a native dialog the person answers. Anything
   // else is refused. The page learns only whether the person is now signed out,
-  // so it stays put when they are not. A request made while one is under way
+  // so it stays put when they are not, and goes to sign-in itself when they
+  // are. A request made while one is under way, from here or the menu bar,
   // joins it: no second dialog, no second sign-out.
-  const signOutOnce = oneAtATime<boolean>();
   ipcMain.handle(BRIDGE_CHANNELS.signOut, async (e): Promise<boolean> => {
     const from = signOutSender(e, actions);
     if (from === null) {
       console.warn("[bridge] refused a sign-out request from outside the workspace window");
       return false;
     }
-    return signOutOnce(async () => {
-      if (from === "web" && !(await confirmSignOut())) return false;
-      return actions.signOut();
-    });
+    return actions.signOut(from === "web" ? confirmSignOut : undefined);
   });
 
   // REQUEST — reveal in Finder. Read-only, but still resolved from the registry

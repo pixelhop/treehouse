@@ -1,8 +1,17 @@
 import { join } from "node:path";
 import { BrowserWindow, dialog, session, shell, type WebContents } from "electron";
 import { setBundleTarget, setFailedNavigationHandler } from "./bundle-server";
-import { bundleUrlForWebRoute, bundleWorkspaceUrl, isBundleApiPage } from "./bundle-urls";
+import {
+  bundleOrigin,
+  bundleUrl,
+  bundleUrlForWebRoute,
+  bundleWorkspaceUrl,
+  isBundleApiPage,
+  isBundlePage,
+  isWorkspaceRoute,
+} from "./bundle-urls";
 import { failedDownloadDetail } from "./downloads";
+import { showMessageInFront } from "./front";
 import { sameServer, type TrustedOrigins } from "./origins";
 import {
   isAllowedFrameNavigation,
@@ -210,4 +219,80 @@ export function loadInWorkspaceWindow(url: string, origins: TrustedOrigins): Bro
   const win = openWorkspaceWindow(url, origins);
   if (win.webContents.getURL() && win.webContents.getURL() !== url) void win.loadURL(url);
   return win;
+}
+
+/**
+ * After a sign-out the window's page didn't ask for (the menu bar's Sign Out),
+ * take the window to the bundle's sign-in page. Wiping the session doesn't
+ * change what a page already shows, so a file stayed readable on screen after
+ * signing out. A page that asked for the sign-out goes to sign-in itself, so
+ * this is only for the menu bar.
+ *
+ * As in the window's own sign-out, a file with unsaved changes asks first:
+ * they can't be saved any more, and "Cancel" keeps them on screen to copy. The
+ * page's `beforeunload` would otherwise cancel the navigation without a word.
+ * The history goes too, so the page signed out of isn't one Back away.
+ *
+ * A window on the set-up screen is left to the flow that shows it. What counts
+ * is the page on screen, not whether a flow is running: one that has only just
+ * started still has the last file behind it.
+ */
+export async function showSignInAfterSignOut(): Promise<void> {
+  const win = getWorkspaceWindow();
+  if (!win || isBundlePage(win.webContents.getURL(), "/setup")) return;
+  const signIn = bundleUrl("/sign-in");
+  if (!(await leaveFor(win, signIn, false))) {
+    if (!(await discardUnsavedChanges(win)) || win.isDestroyed()) return;
+    await leaveFor(win, signIn, true);
+  }
+  if (win.isDestroyed()) return;
+  // The load failed and the old page is still there. No window is better than
+  // one showing the files of an account that has signed out.
+  if (bundleOrigin(win.webContents.getURL()) === null || isWorkspacePage(win)) win.destroy();
+  else win.webContents.navigationHistory.clear();
+}
+
+/** Whether the window shows the workspace itself. */
+function isWorkspacePage(win: BrowserWindow): boolean {
+  return isWorkspaceRoute(new URL(win.webContents.getURL()).pathname);
+}
+
+/** Load `url`, overriding the page's `beforeunload` when `force`. False when
+ * the page held on to itself (it has unsaved changes). */
+async function leaveFor(win: BrowserWindow, url: string, force: boolean): Promise<boolean> {
+  const wc = win.webContents;
+  let held = false;
+  const onHold = (e: Electron.Event): void => {
+    if (force) e.preventDefault();
+    else held = true;
+  };
+  wc.on("will-prevent-unload", onHold);
+  try {
+    await win.loadURL(url);
+  } catch {
+    // A load the page cancelled rejects. For any other failure the caller looks
+    // at what the window ended up showing.
+  } finally {
+    if (!win.isDestroyed()) wc.off("will-prevent-unload", onHold);
+  }
+  return !held;
+}
+
+async function discardUnsavedChanges(win: BrowserWindow): Promise<boolean> {
+  if (win.isDestroyed()) return false;
+  const { response } = await showMessageInFront(
+    {
+      type: "warning",
+      title: "Treehouse",
+      message: "Discard unsaved changes?",
+      detail:
+        "You're signed out, so your changes to this file can't be saved any more. " +
+        "Cancel keeps them on screen so you can copy them.",
+      buttons: ["Discard Changes", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+    },
+    win,
+  );
+  return response === 0;
 }

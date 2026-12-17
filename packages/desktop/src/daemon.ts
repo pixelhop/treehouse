@@ -53,10 +53,16 @@ export interface StatusSnapshot {
   dirs: DirStatus[];
 }
 
-/** Last-known state from a folder's own state.json (the cli's own down-fallback). */
+/**
+ * Last-known state from a folder's own state.json (the cli's own down-fallback).
+ * Whether it is paused comes from the link, not the file: pausing or resuming
+ * while the daemon is down changes only the link, so the file still says what
+ * the folder was doing before.
+ */
 export function readLastKnown(link: Link): DirStatus {
+  let last: DirStatus;
   try {
-    return JSON.parse(
+    last = JSON.parse(
       readFileSync(join(link.root, ".treehouse", "state.json"), "utf8"),
     ) as DirStatus;
   } catch {
@@ -68,6 +74,12 @@ export function readLastKnown(link: Link): DirStatus {
       since: "",
     };
   }
+  // So does where it is: a folder moved while the daemon was down took its file along.
+  last = { ...last, root: link.root, workspaceId: link.workspaceId };
+  if (link.paused) return { ...last, state: "paused" };
+  // Resumed since: it will start syncing once the daemon runs.
+  if (last.state === "paused") return { ...last, state: "syncing" };
+  return last;
 }
 
 /**
@@ -275,7 +287,9 @@ export interface DaemonOps {
   installBinaryAtStablePath(shipped: string, stable: string): void;
   /** Write the plist at the stable path and (re)bootstrap the service (cli installService). */
   assertService(): void;
-  log(msg: string): void;
+  /** Record what happened. A failure is an "error"; anything routine (the daemon
+   * is healthy, a repair that worked) is not, so app.log doesn't cry wolf. */
+  log(msg: string, level?: "info" | "error"): void;
 }
 
 function realShippedDaemonPath(): string | null {
@@ -322,7 +336,7 @@ function realVerifySignature(path: string, expectedTeamId: string): boolean {
     allowAdhoc: ALLOW_ADHOC_DAEMON,
   });
   if (ok && !TEAM_ID_CONFIGURED) {
-    console.error(
+    console.warn(
       `[daemon-ownership] WARNING: accepting an ad-hoc-signed daemon (${path}) — this build is UNSIGNED and the Team-ID gate is disabled.`,
     );
   }
@@ -350,7 +364,7 @@ function realInstallBinaryAtStablePath(shipped: string, stable: string): void {
   });
   if (!outcome.acquired) {
     // Another installer holds the path right now; it is doing this same work.
-    console.error("[daemon-ownership] install skipped: another installer holds the lock");
+    console.log("[daemon-ownership] install skipped: another installer holds the lock");
   }
 }
 
@@ -369,7 +383,8 @@ export const realDaemonOps: DaemonOps = {
     // stable path — and bootout/bootstraps launchd. It is VITEST-guarded internally.
     installService();
   },
-  log: (m) => console.error(`[daemon-ownership] ${m}`),
+  log: (m, level = "info") =>
+    (level === "error" ? console.error : console.log)(`[daemon-ownership] ${m}`),
 };
 
 /**
@@ -401,7 +416,7 @@ export async function reconcileDaemon(
   try {
     if (decision.installBinary && shipped) {
       if (!ops.verifySignature(shipped, expectedTeamId)) {
-        ops.log(`refusing daemon swap: signature/Team-ID check failed for ${shipped}`);
+        ops.log(`refusing daemon swap: signature/Team-ID check failed for ${shipped}`, "error");
         // Keep the currently-running daemon; do NOT restart onto an unverified binary.
         return {
           installBinary: false,
@@ -417,7 +432,7 @@ export async function reconcileDaemon(
     ops.log(decision.reason);
     return decision;
   } catch (e) {
-    ops.log(`daemon reconcile failed: ${e instanceof Error ? e.message : String(e)}`);
+    ops.log(`daemon reconcile failed: ${e instanceof Error ? e.message : String(e)}`, "error");
     return {
       installBinary: false,
       repairPlist: false,
@@ -439,7 +454,10 @@ export function startDaemonOwnershipMonitor(
   // rejection repeating every interval for the life of the process.
   const tick = (): void => {
     reconcileDaemon(expectedTeamId, ops).catch((e: unknown) =>
-      ops.log(`daemon reconcile tick failed: ${e instanceof Error ? e.message : String(e)}`),
+      ops.log(
+        `daemon reconcile tick failed: ${e instanceof Error ? e.message : String(e)}`,
+        "error",
+      ),
     );
   };
   tick();

@@ -14,7 +14,9 @@ import {
   humanState,
   noticeHeadline,
   noticeLine,
+  reasonLines,
   recentNotices,
+  syncControls,
   trayGlyph,
   trayIconKind,
   trayTooltip,
@@ -82,8 +84,32 @@ describe("icon + tooltip mapping", () => {
 });
 
 describe("per-folder rendering", () => {
-  it("renders the error reason", () => {
-    expect(humanState(dir("error", { error: "folder moved?" }))).toBe("Error — folder moved?");
+  it("keeps the error's reason out of the title and puts it in the submenu", () => {
+    const moved = dir("error", { error: "folder moved?" });
+    expect(humanState(moved)).toBe("Error");
+    expect(folderTitle(moved)).toBe("Acme — Error");
+    expect(folderMenu(moved).reason).toEqual(["folder moved?"]);
+  });
+
+  it("splits a long reason into short lines: one per sentence, cut at a word", () => {
+    const denied = dir("error", {
+      error:
+        "Treehouse isn't allowed to read this folder. Allow it in System Settings > Privacy & Security > Files & Folders.",
+    });
+    expect(folderTitle(denied)).toBe("Acme — Error");
+    expect(reasonLines(denied)).toEqual([
+      "Treehouse isn't allowed to read this folder.",
+      "Allow it in System Settings > Privacy & Security > Files & Folders.",
+    ]);
+    const lines = reasonLines(dir("error", { error: "word ".repeat(40).trim() }), true, 20);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(20);
+    expect(lines.join(" ")).toBe("word ".repeat(40).trim());
+  });
+
+  it("shows no reason for a folder that has none", () => {
+    expect(folderMenu(dir("synced")).reason).toEqual([]);
+    expect(folderMenu(dir("error")).reason).toEqual([]);
   });
 
   it("distinguishes reconnecting (degraded) from starting", () => {
@@ -109,6 +135,7 @@ describe("per-folder rendering", () => {
     expect(humanState(dir("frobnicating" as DirStatus["state"]))).toMatch(/error/i);
     // An unrecognised state is neutral for the aggregate icon (never a false green).
     expect(aggregateState([dir("frobnicating" as DirStatus["state"])])).toBe("idle");
+    expect(aggregateState([dir("synced"), dir("frobnicating" as DirStatus["state"])])).toBe("idle");
   });
 });
 
@@ -119,7 +146,7 @@ describe("per-folder menu (U8)", () => {
     expect(displayPath("/h/Treehouse/Acme", "/h")).toBe("~/Treehouse/Acme");
     expect(displayPath("/h/Treehouse/Acme", "/h/")).toBe("~/Treehouse/Acme");
     expect(displayPath("/Volumes/Big/Acme", "/h")).toBe("/Volumes/Big/Acme");
-    expect(folderMenu(dir("synced"), "/h").path).toBe("~/Treehouse/Acme");
+    expect(folderMenu(dir("synced"), { home: "/h" }).path).toBe("~/Treehouse/Acme");
   });
 
   it("offers pause while syncing and resume while paused, never both", () => {
@@ -160,6 +187,83 @@ describe("per-folder menu (U8)", () => {
   });
 });
 
+describe("a folder whose key was revoked by signing out", () => {
+  const gone = (root: string) => root === "/h/Treehouse/Gone";
+  const signedOut = dir("paused", { root: "/h/Treehouse/Gone" });
+
+  it("resumes by connecting again, never with the revoked key", () => {
+    const actions = folderMenu(signedOut, { keyGone: true }).actions;
+    expect(actions.map((a) => a.id)).not.toContain("resume");
+    expect(actions.find((a) => a.id === "reauthenticate")?.label).toBe("Resume Syncing…");
+  });
+
+  it("an ordinary paused folder still resumes directly", () => {
+    expect(folderMenu(dir("paused"), { keyGone: false }).actions.map((a) => a.id)).toContain(
+      "resume",
+    );
+  });
+
+  it("Resume Syncing resumes the ordinary paused folders and reconnects one signed-out folder", () => {
+    const controls = syncControls([dir("paused"), signedOut, dir("synced", { root: "/x" })], {
+      running: true,
+      keyGone: gone,
+    });
+    expect(controls.resume).toEqual(["/h/Treehouse/Acme"]);
+    expect(controls.reconnect).toBe("/h/Treehouse/Gone");
+    expect(controls.pause).toEqual(["/x"]);
+  });
+});
+
+describe("top-level sync controls", () => {
+  const none = () => false;
+
+  it("offers Start Sync, and no Pause, when the sync service isn't running", () => {
+    const controls = syncControls([dir("synced")], { running: false, keyGone: none });
+    expect(controls.start).toBe(true);
+    expect(controls.pause).toEqual([]);
+  });
+
+  it("offers Pause, and no Start Sync, when it is running", () => {
+    const controls = syncControls([dir("synced")], { running: true, keyGone: none });
+    expect(controls.start).toBe(false);
+    expect(controls.pause).toEqual(["/h/Treehouse/Acme"]);
+    expect(controls.resume).toEqual([]);
+    expect(controls.reconnect).toBeUndefined();
+  });
+});
+
+describe("with the daemon not running", () => {
+  // The menu then shows each folder's last recorded state, which can be "synced"
+  // for a folder nothing has looked at since. It must not claim that.
+  it("never says up to date, or syncing, when nothing is running", () => {
+    for (const state of ["synced", "syncing", "transferring", "error"] as const) {
+      const d = dir(state, { error: "old reason" });
+      expect(humanState(d, false)).toBe("Sync isn't running");
+      expect(folderTitle(d, false)).toBe("Acme — Sync isn't running");
+      expect(reasonLines(d, false)).toEqual([]);
+    }
+  });
+
+  it("keeps a paused folder paused, and a lost sign-in lost", () => {
+    expect(humanState(dir("paused"), false)).toBe("Paused");
+    expect(humanState(dir("auth-lost"), false)).toBe("Sign in needed");
+    expect(aggregateState([dir("paused"), dir("paused")], false)).toBe("paused");
+    expect(aggregateState([dir("auth-lost"), dir("synced")], false)).toBe("auth-lost");
+  });
+
+  it("puts a warning on the icon instead of the tree", () => {
+    const agg = aggregateState([dir("synced"), dir("paused")], false);
+    expect(agg).toBe("stopped");
+    expect(trayIconKind(agg)).toBe("warn");
+    expect(trayTooltip(agg)).toMatch(/isn't running/);
+  });
+
+  it("is unchanged while the daemon answers", () => {
+    expect(aggregateState([dir("synced"), dir("paused")], true)).toBe("synced");
+    expect(humanState(dir("synced"), true)).toBe("Up to date");
+  });
+});
+
 describe("daemon-down fallback", () => {
   const freshHome = () => {
     process.env.TREEHOUSE_HOME = mkdtempSync(join(tmpdir(), "th-status-"));
@@ -180,6 +284,31 @@ describe("daemon-down fallback", () => {
     };
     writeFileSync(join(root, ".treehouse", "state.json"), JSON.stringify(status));
     expect(readLastKnown({ root, workspaceId: "ws_9" })).toMatchObject({ state: "synced" });
+  });
+
+  it("takes the pause from the link, which changes while the daemon is down", () => {
+    const root = mkdtempSync(join(tmpdir(), "th-folder-"));
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    const write = (state: DirStatus["state"]) =>
+      writeFileSync(
+        join(root, ".treehouse", "state.json"),
+        JSON.stringify({ root, workspaceId: "ws_9", state, degraded: false, since: "" }),
+      );
+    write("synced");
+    const paused = readLastKnown({ root, workspaceId: "ws_9", paused: true });
+    expect(paused.state).toBe("paused");
+    expect(humanState(paused, false)).toBe("Paused");
+    write("paused");
+    const resumed = readLastKnown({ root, workspaceId: "ws_9" });
+    expect(humanState(resumed, false)).toBe("Sync isn't running");
+  });
+
+  it("says where the folder is now, not where it was when the daemon last ran", () => {
+    const root = mkdtempSync(join(tmpdir(), "th-folder-"));
+    mkdirSync(join(root, ".treehouse"), { recursive: true });
+    const before = { root: "/h/Old/Acme", workspaceId: "ws_9", state: "paused", degraded: false };
+    writeFileSync(join(root, ".treehouse", "state.json"), JSON.stringify(before));
+    expect(readLastKnown({ root, workspaceId: "ws_9", paused: true }).root).toBe(root);
   });
 
   it("falls back to an error state when no state.json exists", () => {
@@ -218,7 +347,7 @@ describe("refused-change notices", () => {
   it("says nothing for a folder with no notices, including an older daemon's status", () => {
     expect(noticeHeadline(dir("synced"), now)).toBeNull();
     expect(noticeHeadline(dir("synced", { notices: [] }), now)).toBeNull();
-    expect(folderMenu(dir("synced"), "/h", now).notices).toEqual([]);
+    expect(folderMenu(dir("synced"), { home: "/h", now }).notices).toEqual([]);
   });
 
   it("counts recent notices, and lets day-old ones go", () => {
@@ -242,7 +371,7 @@ describe("refused-change notices", () => {
 
   it("the folder menu leads with the headline and caps the list", () => {
     const notices = ["a", "b", "c", "d", "e", "f", "g"].map((n) => notice(`${n}.md`));
-    const menu = folderMenu(dir("synced", { notices }), "/h", now);
+    const menu = folderMenu(dir("synced", { notices }), { home: "/h", now });
     expect(menu.notices).toHaveLength(6);
     expect(menu.notices[0]).toBe("7 changes not synced, view-only access");
   });

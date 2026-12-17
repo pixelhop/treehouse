@@ -46,12 +46,24 @@ export function readSessionAnswer(result: SessionResult): SessionAnswer {
   return result.error ? answerForError(result.error.status) : answerForData(result.data);
 }
 
-/** Ask for the session, counting a request that failed outright as unreachable. */
-export async function askSession(getSession: () => Promise<SessionResult>): Promise<SessionAnswer> {
+/**
+ * Ask for the session, counting a request that failed outright as unreachable,
+ * and one with no answer after `withinMs`, when given.
+ */
+export async function askSession(
+  getSession: () => Promise<SessionResult>,
+  withinMs?: number,
+): Promise<SessionAnswer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLong = new Promise<never>((_resolve, reject) => {
+    if (withinMs !== undefined) timer = setTimeout(() => reject(new Error("no answer")), withinMs);
+  });
   try {
-    return readSessionAnswer(await getSession());
+    return readSessionAnswer(await Promise.race([getSession(), tooLong]));
   } catch {
     return "unreachable";
+  } finally {
+    clearTimeout(timer);
   }
 }
 

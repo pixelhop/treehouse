@@ -3,7 +3,7 @@ title: Manage synced folders
 description: Check sync status, pause, move or stop syncing a folder, add another workspace, and sign out, all from the Treehouse icon in your menu bar.
 type: how-to
 position: 3
-updated: 2026-12-15
+updated: 2026-12-16
 related:
   - /docs/desktop/how-sync-works
   - /docs/desktop/sync-with-the-cli
@@ -23,7 +23,8 @@ Click the Treehouse icon. Each synced folder is listed by name, followed by its 
 | **Starting…** or **Reconnecting…** | Sync is getting going, or trying to reach Treehouse again.                                 |
 | **Paused**                         | You paused this folder. Nothing syncs until you resume it.                                 |
 | **Sign in needed**                 | The folder's key no longer works, for example because you were removed from the workspace. |
-| **Error**, followed by a reason    | Something is stopping sync, such as the folder having been moved.                          |
+| **Sync isn't running**             | The background sync process has stopped, so nothing syncs. Choose **Start Sync**.          |
+| **Error**                          | Something is stopping sync. The reason is at the top of the folder's menu.                 |
 
 ## Folder actions
 
@@ -42,8 +43,8 @@ Stopping syncing doesn't delete anything. The folder and its files stay on your 
 
 - **Open Workspace** opens your workspace in the app's own window.
 - **Add a Folder…** syncs another workspace (or the same one again after you stopped syncing it). It walks you through choosing a workspace and a folder, as on first install.
-- **Pause Syncing** and **Resume Syncing** pause or resume every folder at once.
-- **Sign Out** stops every folder the app set up from syncing, revokes their keys and signs the app out. **Sign out** in the app window's account menu does exactly the same. Your files stay exactly where they are. Folders you connected with the [CLI](/docs/desktop/sync-with-the-cli) aren't touched. If a key couldn't be revoked, for example because the server didn't answer, the app says so: revoke it from [API keys](/docs/agents/connect/api-keys) once you can. After signing out, the folders stay paused, whoever signs in next. To sync one again, sign in and choose **Resume Syncing**: the folder then shows **Sign in needed**, and **Re-authenticate…** from its menu gives it a new key.
+- **Pause Syncing** and **Resume Syncing** pause or resume every folder at once. **Pause Syncing** isn't shown while sync isn't running, because nothing is syncing to pause.
+- **Sign Out** stops every folder the app set up from syncing, revokes their keys and signs the app out, and the app's window goes to the sign-in page. **Sign out** in the app window's account menu does exactly the same. Your files stay exactly where they are. Folders you connected with the [CLI](/docs/desktop/sync-with-the-cli) aren't touched. If a key couldn't be revoked, for example because the server didn't answer, the app says so: revoke it from [API keys](/docs/agents/connect/api-keys) once you can. After signing out, the folders stay paused, whoever signs in next. Their keys are gone, so each folder's menu offers **Resume Syncing…**, which gives the folder a new key in the app's window, asking you to sign in first if no one is. The main menu's **Resume Syncing…** does the same for one of them and resumes any other paused folders.
 - The update item shows the app's version, and lets you check for updates or restart to install one.
 - **Show Logs in Finder** opens the folder of log files, `~/Library/Logs/Treehouse/`. They're useful to attach when you report a problem.
 - **Quit (sync continues)** closes the app's windows and menu bar icon. Your folders keep syncing in the background.

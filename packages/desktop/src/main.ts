@@ -10,7 +10,9 @@ import { registerBridgeHandlers } from "./bridge-handlers";
 import { startDaemonOwnershipMonitor } from "./daemon";
 import { routeDeepLink } from "./deep-link";
 import { fetchDescriptor } from "./descriptor";
-import { DEFAULT_APP_ORIGIN, type TrustedOrigins } from "./origins";
+import { readFolderConfig } from "./folder-config";
+import { showMessageInFront } from "./front";
+import { DEFAULT_APP_ORIGIN, pickAppOrigin, recordedServer, type TrustedOrigins } from "./origins";
 import {
   awaitFinishingFlow,
   isOnboarding,
@@ -35,17 +37,16 @@ import {
   getWorkspaceWindow,
   loadInWorkspaceWindow,
   setBundleHandoffGate,
+  showSignInAfterSignOut,
 } from "./windows";
-import { shutdownAnalytics } from "./analytics";
+import { analyticsPending, shutdownAnalytics } from "./analytics";
+import { holdQuitFor } from "./quit";
 
 // First, so everything below — including a failed bootstrap — lands in app.log.
 installAppLog();
 console.log(
   `[main] Treehouse ${SHELL_VERSION} starting (${app.isPackaged ? "packaged" : "dev"}, ${process.platform} ${process.arch})`,
 );
-
-/** Guards the will-quit re-entry: app.quit() fires will-quit again. */
-let analyticsFlushed = false;
 
 // Electron app lifecycle + treehouse:// deep-link routing. Tray up first (the
 // menubar presence IS the app), then pick an entry: a cold-start deep link, an
@@ -94,19 +95,46 @@ registerBundleScheme();
 let appReady = false;
 let pendingDeepLink: string | null = null;
 
-/** Resolve the trusted origins for the returning-user app origin, or null. */
-async function resolveOrigins(preferred?: string): Promise<TrustedOrigins | null> {
-  // A link's own origin wins, but only one this Mac already trusts — a deep link is
-  // untrusted input, and opening a window on an unvetted origin skips TOFU.
-  const trusted = trustedOrigins();
-  const appOrigin =
-    (preferred && (trusted.includes(preferred) || preferred === DEFAULT_APP_ORIGIN)
-      ? preferred
-      : undefined) ??
-    trusted[0] ??
-    DEFAULT_APP_ORIGIN;
+/**
+ * The server behind a trusted app origin: what its descriptor says, or, when
+ * it can't be asked (down, or this Mac offline), the API address a folder
+ * connected through it recorded (`recordedServer`). Null when neither is known.
+ */
+async function resolveOrigins(appOrigin: string): Promise<TrustedOrigins | null> {
   const descriptor = await fetchDescriptor(appOrigin, { allowInsecure });
-  return descriptor ? { app: appOrigin, api: descriptor.apiUrl } : null;
+  if (descriptor) return { app: appOrigin, api: descriptor.apiUrl };
+  // Only a config that is still this link's own: a folder swapped for another
+  // workspace's says nothing about the server this one came through.
+  const folders = loadLinks().flatMap((l) => {
+    const cfg = readFolderConfig(l.root);
+    return cfg?.workspaceId === l.workspaceId
+      ? [{ appOrigin: l.appOrigin, apiBase: cfg.apiBase }]
+      : [];
+  });
+  const recorded = recordedServer(appOrigin, folders, { allowInsecure });
+  if (recorded) console.log(`[main] ${appOrigin} didn't answer; opening on its recorded API`);
+  else console.warn(`[main] ${appOrigin} didn't answer, and no folder records its API`);
+  return recorded;
+}
+
+/** One "can't reach" dialog at a time: a launch and a Dock click can ask together. */
+let reportingUnreachable = false;
+
+/** Say why the window didn't open, rather than doing nothing at all. */
+async function reportUnreachable(appOrigin: string): Promise<void> {
+  if (reportingUnreachable) return;
+  reportingUnreachable = true;
+  try {
+    await showMessageInFront({
+      type: "warning",
+      title: "Treehouse",
+      message: "Can't reach Treehouse",
+      detail: `The server at ${new URL(appOrigin).host} isn't answering. Check your internet connection, then open Treehouse again.`,
+      buttons: ["OK"],
+    });
+  } finally {
+    reportingUnreachable = false;
+  }
 }
 
 /**
@@ -128,8 +156,10 @@ async function openWorkspace(workspaceId?: string, appOrigin?: string): Promise<
     existing.focus();
     return;
   }
-  const origins = await resolveOrigins(appOrigin);
-  if (!origins) return;
+  const webApp = pickAppOrigin(appOrigin, trustedOrigins());
+  const origins = await resolveOrigins(webApp);
+  // Nothing to open the window on. A click must still get an answer.
+  if (!origins) return reportUnreachable(webApp);
   const win = loadInWorkspaceWindow(bundleWorkspaceUrl(workspaceId), origins);
   if (win.isMinimized()) win.restore();
   win.show();
@@ -198,7 +228,7 @@ function startTray(): void {
       void reauthenticate({ root: dir.root, workspaceId: dir.workspaceId }).catch(
         (err: unknown) => {
           console.error("[main] re-authenticate failed:", err);
-          void dialog.showMessageBox({
+          void showMessageInFront({
             type: "error",
             title: "Treehouse",
             message: "Couldn't re-authenticate that folder",
@@ -213,7 +243,7 @@ function startTray(): void {
     addFolder: () => {
       void startOnboarding({ appOrigin: setupOrigin() }).catch((err: unknown) => {
         console.error("[main] add folder failed:", err);
-        void dialog.showMessageBox({
+        void showMessageInFront({
           type: "error",
           title: "Treehouse",
           message: "Couldn't start connecting another folder",
@@ -221,6 +251,7 @@ function startTray(): void {
         });
       });
     },
+    signedOut: () => void showSignInAfterSignOut(),
   });
 }
 
@@ -389,14 +420,12 @@ app.on("window-all-closed", () => {
 
 // Flush buffered analytics on the way out. Events are batched, so without this
 // the last thing that happened before a quit — often the interesting thing — is
-// the one that never gets reported. `will-quit` runs before the process ends and
-// lets us await the flush.
+// the one that never gets reported. How the quit is held is quit.ts's business.
 //
 // Never for an update restart: that flushes before it starts, and holding its quit
 // once left the app running with no window (see `isQuittingForUpdate`).
-app.on("will-quit", (event) => {
-  if (analyticsFlushed || isQuittingForUpdate()) return;
-  event.preventDefault();
-  analyticsFlushed = true;
-  void shutdownAnalytics().finally(() => app.quit());
+holdQuitFor({
+  pending: analyticsPending,
+  run: shutdownAnalytics,
+  letThrough: isQuittingForUpdate,
 });
