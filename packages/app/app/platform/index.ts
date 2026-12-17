@@ -1,15 +1,11 @@
 // Which platform is this page running on? Decided here and nowhere else, then
 // provided to the workspace UI layer by plugins/platform.client.ts.
 //
-// `?app=1` (see ~/utils/connect) does NOT answer this. That marker is put on a
-// specific URL the shell loads for one step; it is gone the moment the user
-// navigates anywhere else, so any page reached normally inside the shell — the
-// workspace UI, and anything it navigates to — has no marker at all. That gap is
-// exactly how "Download the Mac app" ended up being shown inside the Mac app.
-//
-// The user agent is the thing that survives navigation. The shell declares
-// itself there (`shellUserAgent` in packages/desktop/src/security.ts), and
-// Electron's default UA carries an `Electron/<version>` token for shells that
+// The answer comes from the user agent, never from the URL: a marker on one
+// address is gone the moment the person navigates, and anyone can put one on a
+// link. The desktop app declares itself in the user agent (`shellUserAgent` in
+// packages/desktop/src/security.ts) for every page its window loads, and
+// Electron's default UA carries an `Electron/<version>` token for builds that
 // predate that.
 
 // `isDesktopShellUserAgent` itself lives in `shared`, because the API asks the

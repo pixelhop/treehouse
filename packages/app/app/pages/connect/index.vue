@@ -29,15 +29,17 @@ const route = useRoute();
 
 const workspaceId = requestedWorkspaceId(route.query);
 
-// Inside the desktop app the whole premise of this page is already satisfied: it
-// can set up the folder itself. Client-only, so it resolves after mount.
+// Inside the desktop app's window (a web page there can reach this one, for
+// example by making a workspace from the invite page's sidebar) the whole premise
+// of this page is already satisfied: the app can set up the folder itself.
+// Client-only, so it resolves after mount.
 const canSetUpFolder = ref(false);
 const api = useTreehouseApi();
 const workspaceName = ref("");
 onMounted(async () => {
   canSetUpFolder.value = usePlatform().startFolderSetup !== null;
   // Just created in the app (see WorkspaceSwitcher): skip the offer and go straight
-  // to the folder. The shell takes over the window, so this page is only a frame.
+  // to the folder. The app takes over the window for its set-up screen.
   if (canSetUpFolder.value && workspaceId && route.query.created === "1") connectFolder();
   if (!workspaceId) return;
   try {
@@ -48,8 +50,8 @@ onMounted(async () => {
   }
 });
 
-/** Ask the shell to connect a folder for this workspace. It takes over, so this
- * page stays put. */
+/** Ask the desktop app to connect a folder for this workspace. It takes over the
+ * window, so this page stays put. */
 function connectFolder() {
   if (!workspaceId) return;
   usePlatform().startFolderSetup?.(workspaceId);
@@ -132,8 +134,8 @@ onMounted(async () => {
 
   <div class="flex-1 overflow-auto">
     <div class="mx-auto w-full max-w-xl px-6 py-12 sm:py-20">
-      <!-- Already inside the desktop app: there is nothing to download, and the
-           folder is connected from the menubar rather than from a web page. -->
+      <!-- Already inside the desktop app: there is nothing to download, and the app
+           sets the folder up itself. -->
       <div v-if="canSetUpFolder" class="reveal">
         <p class="text-sm font-medium tracking-wide text-accent uppercase">
           Your workspace is live
@@ -147,7 +149,7 @@ onMounted(async () => {
           agents both work on.
         </p>
 
-        <!-- An offer, not a redirect: it hands off to the shell, which asks where
+        <!-- An offer, not a redirect: it hands off to the app, which asks where
              the folder should live. Declining leaves the workspace perfectly
              usable, and the menubar can connect it later. -->
         <button

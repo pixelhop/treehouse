@@ -2,9 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { isDesktopShellUserAgent } from "shared";
 
 // This is what stops the app offering "Download the Mac app" to someone who is
-// already inside the Mac app. `?app=1` cannot do it: that marker sits on one URL
-// the shell loads for one step and is gone as soon as the user navigates, so the
-// workspace UI — and anything it navigates to — carries no marker at all.
+// already inside the Mac app. The user agent is the answer because it survives
+// navigation: a marker on one URL is gone as soon as the person navigates.
 
 const ELECTRON =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.191 Electron/33.4.11 Safari/537.36";
