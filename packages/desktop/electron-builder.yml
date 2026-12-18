@@ -50,6 +50,11 @@ extraResources:
   # asar on purpose: it is plain static files read with fs.
   - from: ../desktop-ui/.output/public
     to: ui
+  # The app icon for macOS 26 and later, at Contents/Resources/Assets.car, where
+  # macOS looks up `CFBundleIconName` (set under `mac.extendInfo` below). Built
+  # by scripts/make-icon.mjs and COMMITTED, like the .icns.
+  - from: build/Assets.car
+    to: Assets.car
 
 # treehouse:// deep-link scheme (U9). electron-builder writes the CFBundleURLTypes
 # entry into Info.plist so macOS routes treehouse:// URLs to this app.
@@ -70,7 +75,17 @@ mac:
   # the artwork changes. This is also electron-builder's default lookup path; it's
   # explicit so a moved/renamed file fails the build instead of silently falling
   # back to the stock Electron icon.
+  #
+  # macOS 15 and earlier use this file. macOS 26 treats any .icns as a legacy icon
+  # and draws it small on a grey tile, so it reads the icon named by
+  # `CFBundleIconName` from Assets.car (extraResources above) instead. The name
+  # must match CATALOG_ICON_NAME in scripts/make-icon.mjs. electron-builder can
+  # compile an Icon Composer document itself (`icon: x.icon`), but then the .icns
+  # it ships to older macOS stops at 256px, and the release runner would need
+  # Xcode 26.
   icon: build/icon.icns
+  extendInfo:
+    CFBundleIconName: Icon
   # arm64 only (KTD): the SEA daemon has no darwin-x64 build; the invite page
   # marks Intel Macs unsupported rather than dead-ending them post-install.
   target:

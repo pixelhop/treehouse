@@ -354,6 +354,13 @@ exists in a packaged build. Don't reject the icon on a dev run; don't accept the
 
 - ☐ The Dock tile shows the **treehouse icon**, not the stock Electron one, and Finder
   shows it on `Treehouse.app`.
+- ☐ **On macOS 26 or later:** the icon is the **same size as its neighbours** in the
+  Dock and fills its tile, with **no grey border** round a smaller picture. That grey
+  tile is what macOS 26 does to an app whose only icon is an `.icns`; the app avoids it
+  with `Contents/Resources/Assets.car` and `CFBundleIconName` in `Info.plist`, and
+  losing either brings it back. Look in the Dock, Finder, the app switcher and Get Info.
+- ☐ **On macOS 26 or later:** with System Settings → Appearance → **Icon & widget style**
+  set to Dark, then Clear, then Tinted, the icon is still recognisably the treehouse.
 - ☐ The **Dock tooltip** and the **application menu** (next to the Apple menu) both read
   **"Treehouse"**. The menu name comes from `app.setName`; the tooltip comes from the
   bundle's `CFBundleName` (electron-builder writes it from `productName`) — they have
