@@ -1,7 +1,14 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { createApp, defineEventHandler, sendWebResponse, toNodeListener, toWebRequest } from "h3";
+import {
+  createApp,
+  defineEventHandler,
+  getQuery,
+  sendWebResponse,
+  toNodeListener,
+  toWebRequest,
+} from "h3";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { serveStatelessMcp } from "../server/utils/mcp-transport";
 
@@ -10,7 +17,7 @@ import { serveStatelessMcp } from "../server/utils/mcp-transport";
 // and the SDK's keep-alive timer holds it), and every disconnected agent left a
 // whole server in memory until the API ran out of heap.
 
-const servers: { closed: Promise<void>; served: Promise<void> }[] = [];
+const servers: { closed: Promise<void>; served: Promise<Response> }[] = [];
 let http: Server;
 let url: string;
 
@@ -20,14 +27,17 @@ beforeAll(async () => {
     "/api/mcp",
     defineEventHandler(async (event) => {
       const server = new McpServer({ name: "test", version: "0" });
-      let served!: () => void;
+      let served!: (response: Response) => void;
       const record = {
         closed: new Promise<void>((resolve) => (server.server.onclose = resolve)),
-        served: new Promise<void>((resolve) => (served = resolve)),
+        served: new Promise<Response>((resolve) => (served = resolve)),
       };
       servers.push(record);
+      // Stands in for authentication, which the client can hang up during.
+      const delay = Number(getQuery(event).delay ?? 0);
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       const response = await serveStatelessMcp(event, server, toWebRequest(event));
-      served();
+      served(response);
       return sendWebResponse(event, response);
     }),
   );
@@ -63,6 +73,19 @@ describe("serveStatelessMcp", () => {
     ac.abort();
     await pending;
     expect(await within(2000, record.closed)).toBe(true);
+  });
+
+  it("opens no stream for a client that left before it was served", async () => {
+    const before = servers.length;
+    const ac = new AbortController();
+    const pending = fetch(`${url}?delay=300`, {
+      headers: { accept: "text/event-stream", "mcp-protocol-version": "2025-06-18" },
+      signal: ac.signal,
+    }).catch(() => undefined);
+    await expect.poll(() => servers.length).toBe(before + 1);
+    ac.abort();
+    await pending;
+    expect((await servers[before].served).status).toBe(499);
   });
 
   it("still answers a request, then closes its server", async () => {

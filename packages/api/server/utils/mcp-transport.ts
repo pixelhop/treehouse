@@ -19,11 +19,18 @@ export async function serveStatelessMcp(
   server: McpServer,
   request: Request,
 ): Promise<Response> {
+  const res = event.node.res;
+  if (res.destroyed) {
+    // The client left while the request was being authenticated, so `close`
+    // has already fired and would never clean up what is opened below.
+    await server.close();
+    return new Response(null, { status: 499 });
+  }
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless — fits horizontally-scaled hosting
     enableJsonResponse: true,
   });
-  event.node.res.once("close", () => {
+  res.once("close", () => {
     void transport.close();
     void server.close();
   });
