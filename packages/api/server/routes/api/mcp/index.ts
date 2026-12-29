@@ -1,7 +1,13 @@
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { defineEventHandler, getRequestHeader, sendWebResponse, toWebRequest } from "h3";
+import {
+  defineEventHandler,
+  getRequestHeader,
+  type H3Event,
+  sendWebResponse,
+  toWebRequest,
+} from "h3";
 import { buildMcpServer, buildUserMcpServer } from "../../../utils/mcp";
 import { withMcpOAuth } from "../../../utils/mcp-oauth";
+import { serveStatelessMcp } from "../../../utils/mcp-transport";
 import {
   actorFor,
   authenticate,
@@ -27,15 +33,14 @@ import {
 export default defineEventHandler(async (event) => {
   if (getRequestHeader(event, "x-api-key")) {
     const ctx = await authenticate(event);
-    const response = await serve(ctx, toWebRequest(event));
+    const response = await serve(event, ctx, toWebRequest(event));
     return sendWebResponse(event, response);
   }
+  const oauthMcp = withMcpOAuth((request, ctx) => serve(event, ctx, request));
   return sendWebResponse(event, await oauthMcp(toWebRequest(event)));
 });
 
-const oauthMcp = withMcpOAuth((request, ctx) => serve(ctx, request));
-
-async function serve(ctx: RequestPrincipal, request: Request): Promise<Response> {
+async function serve(event: H3Event, ctx: RequestPrincipal, request: Request): Promise<Response> {
   // Built per workspace: the actor carries the access every check is evaluated
   // against (role and key scope), which differs between workspaces.
   let server;
@@ -45,10 +50,5 @@ async function serve(ctx: RequestPrincipal, request: Request): Promise<Response>
   } else {
     server = buildUserMcpServer(ctx);
   }
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined, // stateless — fits horizontally-scaled hosting
-    enableJsonResponse: true,
-  });
-  await server.connect(transport);
-  return transport.handleRequest(request);
+  return serveStatelessMcp(event, server, request);
 }
