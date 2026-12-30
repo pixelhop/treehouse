@@ -49,7 +49,6 @@ export function bundledDesktopPlatform(
     newTabClickLabel: "⌘-click",
     // The shell's menu owns ⌘W; the rest reach the page.
     receivesAppTabKeys: true,
-    generatesOwnDeviceCodes: true,
     usesServiceWorker: false,
     // In-window navigation is allow-listed, so a payment page opens in the
     // system browser, as it does from the shell's web pages.

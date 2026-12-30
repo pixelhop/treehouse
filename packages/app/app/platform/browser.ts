@@ -12,7 +12,6 @@ export const browserPlatform: Platform = {
   opensBrowserTabs: true,
   newTabClickLabel: "⌘/Ctrl-click",
   receivesAppTabKeys: false,
-  generatesOwnDeviceCodes: false,
   usesServiceWorker: true,
   openBillingUrl(url) {
     window.location.href = url;

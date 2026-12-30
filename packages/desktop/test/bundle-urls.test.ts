@@ -131,8 +131,6 @@ describe("isWorkspaceRoute", () => {
       "/sign-in",
       "/sign-up",
       "/connect",
-      "/connect/workspace",
-      "/connect/chosen",
       "/link",
       "/plans",
       "/invite/tok",
@@ -159,7 +157,7 @@ describe("bundleUrlForWebRoute", () => {
   it("leaves web-only pages alone", () => {
     expect(bundleUrlForWebRoute(`${WEB}/sign-in?redirect=/w/abc`, WEB)).toBeNull();
     expect(bundleUrlForWebRoute(`${WEB}/connect?workspace=abc`, WEB)).toBeNull();
-    expect(bundleUrlForWebRoute(`${WEB}/link?code=X&app=1`, WEB)).toBeNull();
+    expect(bundleUrlForWebRoute(`${WEB}/link?code=X`, WEB)).toBeNull();
   });
 
   it("only acts on the web app's own origin", () => {

@@ -40,8 +40,9 @@ can do, and each app supplies an implementation.
 5. **Server compatibility check.** The app tells an out-of-date app or server apart
    from a broken one, and says which to update. Implemented; see "Where step 5
    landed" below.
-6. **Remove the shell-only web pages.** Merge only after the new desktop build has
-   replaced the old shells, which still load the website until they update.
+6. **Remove the shell-only web pages.** Implemented; see "Where step 6 landed" below.
+   Merge only after the new desktop build has replaced the old shells, which still load
+   the website for set-up until they update.
 
 ## Decisions
 
@@ -332,6 +333,88 @@ Merge only once no supported shell loads the website for onboarding. Then remove
 - **Not changed:** `/setup` still shows its own errors for a server that is down, and the
   menu bar's Sign Out still leaves the window showing the workspace until the page
   next checks its session.
+
+## Where step 6 landed
+
+What went:
+
+- **The old shell's set-up pages** in `packages/app`: `pages/connect/workspace.vue`,
+  `connect/folder.vue` and `connect/chosen.vue`, and `utils/connect.ts` (the sentinel
+  path, `isAppMode`, `hashParam` and the `#linked=` reader), with
+  `test/connect.test.ts`. Those addresses now get the web app's not-found page ("404,
+  Page not found: <address>", with "Go back home").
+- **`/link`'s app mode**: the `?app=1&workspace=…&name=…` branch, its `#folder=`
+  fragment, the onboarding layout it switched to, the short "Ready to sync"
+  confirmation, the by-id workspace lookup, the "Treehouse Desktop" key name and the
+  `WorkspaceGrowing` ending with "Also bring these home?". The page always has the
+  `app` layout and the CLI's copy now, so the copy is in the page and `LinkCopy`,
+  `LINK_CLI_COPY`, `LINK_APP_COPY` and `linkCopy` went from
+  `workspace-ui/app/utils/desktopApp.ts`, with `isLinkAppMode` and `linkKeyName`.
+  `approveDevice` in `useTreehouseApi` lost its `keyName` argument, which nothing
+  passed any more; the API still accepts the field.
+- **`generatesOwnDeviceCodes`**: `/link`'s app mode was its only reader, so it went from
+  `Platform` and from all three platforms.
+- **The sentinel navigation** in `desktopShellPlatform.startFolderSetup`. Web pages in
+  the app's window now ask the bridge's `connectFolder`, as the bundle does. The new app
+  no longer watched for the sentinel, so before this a web page there that offered to
+  sync a workspace led to `/connect/chosen` and stopped. The bridge and its four folder
+  methods are unchanged.
+- Nothing in `packages/desktop/src` was left reacting to those pages: step 4 had already
+  removed the sentinel parsing, the `#linked=` fragment and cookie polling. Only test
+  fixtures naming the old paths changed.
+
+What stayed, and why:
+
+- **`/link?code=…`**, the CLI's device-code approval, unchanged for the CLI.
+- **`/connect`**, for a browser visitor: the download offer, the CLI steps and the
+  `treehouse://open` link. Its in-app branch ("Choose a folder…") stays too. It is what
+  `/connect` shows when a page in the app's window reaches it, and its button now
+  works, through the same `startFolderSetup`. `requestedWorkspaceId` stays because
+  `/connect` reads `?workspace=` with it; `preselectedWorkspaceId` stays for the CLI's
+  `--workspace`.
+- **`desktopShellPlatform`** and the user-agent detection: `/plans`, invites and shares
+  still load in the app's window and must know it (no "Download the Mac app", billing
+  in the system browser, no service worker).
+- **`handOffWorkspaceRoutes`** in `windows.ts`: accepting an invite goes on to `/w/<id>`
+  and `/plans` goes on to `/dashboard`, both by client-side navigation on the web
+  origin, and main still has to move the window onto the bundle for them.
+- **`loadInWorkspaceWindow`**: `main.ts` opens the bundle with it.
+- **`WorkspacePicker`, `WorkspaceGrowing`, `OnboardingStep` and the `onboarding`
+  layout** in the layer: the bundle's set-up screen uses them, and `/connect` and
+  `/plans` use the layout. The picker and the ending are now used only by
+  `packages/desktop-ui` and could move there.
+
+What a person still running an old shell sees once this is deployed. An old shell is a
+build from before step 3: its window loads the deployed web app, and its set-up flow
+loads `/connect/workspace?app=1#linked=…`, then `/connect/folder?app=1&workspace=…`
+behind the folder picker, then `/link?code=…&workspace=…&name=Treehouse+Desktop&app=1#folder=…`
+for the device grant, and watches for a navigation to `/connect/chosen?workspace=…`.
+
+- **First run, or "Add a Folder…" for a workspace not chosen yet.** Sign-in works (the
+  web `/sign-in` is unchanged). The workspace step is the web app's not-found page, so
+  nothing can be chosen and the shell waits, with no deadline, for a sentinel that never
+  comes. "Go back home" on that page leads into the web workspace, but the flow keeps
+  waiting; closing the window is the way out of it. Nobody can set up a new folder
+  this way.
+- **A workspace already chosen** (an invite or `treehouse://open` deep link, or a sync
+  offer in the workspace UI). The window behind the native folder picker is the
+  not-found page instead of "Where should … live?"; the picker itself still works.
+  Re-authenticating a folder skips that step, since the folder exists, and starts at
+  the approval. The approval is then the CLI's `/link`: the code to compare with
+  a terminal that does not exist, the workspace list from the session's active
+  organisation (an invited workspace can be missing from it, and a lone other workspace
+  is preselected instead), "Connect to …", and "Head back to your terminal". Approving
+  the right workspace finishes the grant and the folder syncs, under the default key
+  name rather than "Treehouse Desktop". Approving another workspace gets a key the shell
+  rejects and revokes, and it asks again.
+- **Already-synced folders keep syncing.** The daemon and the keys do not depend on
+  these pages, and the workspace UI in the old shell works as before. Its "sync this
+  workspace" offers now reach the shell through the bridge's `connectFolder` rather
+  than the sentinel; the old shell routes both into the same flow, which then meets the
+  pages above.
+
+So this merges only once the auto-updater has moved the released shells to a build with
+the bundled UI.
 
 ## Costs accepted
 

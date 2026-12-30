@@ -7,20 +7,16 @@ import {
   connectOffer,
   DESKTOP_DOWNLOAD_URL,
   desktopAppSupport,
+  detectArch,
   detectOS,
   inviteView,
-  isLinkAppMode,
-  LINK_APP_COPY,
-  LINK_CLI_COPY,
-  linkCopy,
-  linkKeyName,
   preselectedWorkspaceId,
   requestedWorkspaceId,
 } from "../app/utils/desktopApp";
 
-// U5 — the invite page's desktop-app handoff and link.vue's app mode. The pages
-// render straight off these pure helpers, so the plan's U5 scenarios are exercised
-// here rather than by mounting the Vue components.
+// The desktop-app hand-offs on the invite page, /connect and /link. The pages
+// render straight off these pure helpers, so their cases are exercised here
+// rather than by mounting the Vue components.
 
 describe("detectOS", () => {
   it("classifies the major platforms from UA hints", () => {
@@ -230,51 +226,45 @@ describe("inviteView", () => {
   });
 });
 
-describe("link.vue app mode", () => {
-  it("detects app mode only from an explicit app flag", () => {
-    expect(isLinkAppMode({ app: "1" })).toBe(true);
-    expect(isLinkAppMode({ app: "true" })).toBe(true);
-    expect(isLinkAppMode({ app: true })).toBe(true);
-    // No flag → CLI behavior, unchanged.
-    expect(isLinkAppMode({})).toBe(false);
-    expect(isLinkAppMode({ code: "ABCD" })).toBe(false);
-    expect(isLinkAppMode({ app: "0" })).toBe(false);
-  });
-
-  it("preselects the invite's workspace only when the user is a member of it", () => {
+describe("workspace ids in a query", () => {
+  it("preselects a workspace only when the user is a member of it", () => {
     const ids = ["ws_1", "ws_2"];
     expect(preselectedWorkspaceId({ workspace: "ws_2" }, ids)).toBe("ws_2");
+    expect(preselectedWorkspaceId({ workspace: ["ws_2", "ws_1"] }, ids)).toBe("ws_2");
     // Not one of the user's workspaces → no preselection (never approve the wrong one).
     expect(preselectedWorkspaceId({ workspace: "ws_other" }, ids)).toBe("");
     expect(preselectedWorkspaceId({}, ids)).toBe("");
   });
 
-  it("returns the raw requested workspace id for authoritative (cross-org) resolution", () => {
-    // The invited workspace can live in an org that isn't the webview's active one,
-    // so app mode resolves this id by a membership-checked lookup — NOT by trusting
-    // the active-org-scoped list (which is why preselectedWorkspaceId can't be used).
+  it("falls back to a lone workspace, and to none among several", () => {
+    expect(preselectedWorkspaceId({}, ["ws_1"])).toBe("ws_1");
+    expect(preselectedWorkspaceId({ workspace: "ws_other" }, ["ws_1"])).toBe("ws_1");
+    expect(preselectedWorkspaceId({}, [])).toBe("");
+  });
+
+  it("reads the raw requested workspace id, the first of several", () => {
     expect(requestedWorkspaceId({ workspace: "ws_invited" })).toBe("ws_invited");
     expect(requestedWorkspaceId({ workspace: ["ws_a", "ws_b"] })).toBe("ws_a");
+    expect(requestedWorkspaceId({ workspace: [null] })).toBe("");
     expect(requestedWorkspaceId({})).toBe("");
   });
-
-  it("extracts and sanitizes the app-mode key label from ?name", () => {
-    expect(linkKeyName({ name: "Treehouse Desktop" })).toBe("Treehouse Desktop");
-    expect(linkKeyName({ name: "  spaced  " })).toBe("spaced");
-    expect(linkKeyName({})).toBeUndefined();
-    expect(linkKeyName({ name: "" })).toBeUndefined();
-    expect(linkKeyName({ name: "x".repeat(200) })?.length).toBe(64);
+});
+describe("detectArch", () => {
+  it("reads the architecture the browser reports", async () => {
+    const source = (architecture: string, bitness: string) => ({
+      getHighEntropyValues: async () => ({ architecture, bitness }),
+    });
+    expect(await detectArch(source("arm", "64"))).toBe("arm64");
+    expect(await detectArch(source("x86", "64"))).toBe("x64");
   });
 
-  it("swaps terminal-flavored copy for app copy without terminal references", () => {
-    // CLI copy is terminal-flavored…
-    expect(LINK_CLI_COPY.approveSubtitle).toMatch(/terminal/i);
-    expect(LINK_CLI_COPY.successBody).toMatch(/terminal/i);
-    // …app copy has none.
-    for (const s of Object.values(LINK_APP_COPY)) {
-      expect(s).not.toMatch(/terminal/i);
-    }
-    expect(linkCopy(true)).toBe(LINK_APP_COPY);
-    expect(linkCopy(false)).toBe(LINK_CLI_COPY);
+  it("is unknown without the API, or when the browser refuses", async () => {
+    expect(await detectArch(undefined)).toBe("unknown");
+    expect(await detectArch({})).toBe("unknown");
+    expect(
+      await detectArch({
+        getHighEntropyValues: () => Promise.reject(new Error("denied")),
+      }),
+    ).toBe("unknown");
   });
 });

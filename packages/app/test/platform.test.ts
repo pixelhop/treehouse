@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { resolvePlatform } from "../app/platform";
 import type { TreehouseBridge } from "../app/platform/desktopShell";
 
-// The one place the web app decides what its surface can do. If the shell were
-// taken for a browser it would offer "Download the Mac app" inside the Mac app
-// and grow a second, cached update path; if a browser were taken for the shell
-// it would skip the device-code check on /link.
+// The one place the web app decides what its surface can do. If the desktop
+// app's window were taken for a browser it would offer "Download the Mac app"
+// inside the Mac app and grow a second, cached update path; if a browser were
+// taken for the app it would lose its billing redirect and its service worker.
 
 const SHELL =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.191 Electron/33.4.11 TreehouseDesktop/1.0.0 Safari/537.36";
@@ -14,21 +14,23 @@ const BARE_ELECTRON =
 const CHROME =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
+const connectFolder = vi.fn(async () => {});
 const bridge: TreehouseBridge = {
   version: 1,
   listFolders: async () => [],
-  connectFolder: async () => {},
+  connectFolder,
   changeFolder: async () => {},
   revealFolder: async () => {},
 };
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  connectFolder.mockClear();
 });
 
 function stubWindow() {
   const win = {
-    location: { origin: "https://app.example.com", href: "", assign: vi.fn() },
+    location: { origin: "https://app.example.com", href: "" },
     open: vi.fn(),
   };
   vi.stubGlobal("window", win);
@@ -45,7 +47,6 @@ describe("resolvePlatform", () => {
       opensBrowserTabs: true,
       newTabClickLabel: "⌘/Ctrl-click",
       receivesAppTabKeys: false,
-      generatesOwnDeviceCodes: false,
       usesServiceWorker: true,
     });
   });
@@ -58,15 +59,13 @@ describe("resolvePlatform", () => {
         opensBrowserTabs: false,
         newTabClickLabel: "⌘-click",
         receivesAppTabKeys: true,
-        generatesOwnDeviceCodes: true,
         usesServiceWorker: false,
       });
-      expect(p.startFolderSetup).toBeTypeOf("function");
     }
   });
 
   it("a missing user agent is a browser", () => {
-    expect(resolvePlatform({ userAgent: null, bridge: null }).generatesOwnDeviceCodes).toBe(false);
+    expect(resolvePlatform({ userAgent: null, bridge: null }).offersDesktopApp).toBe(true);
     expect(resolvePlatform({ userAgent: undefined, bridge: null }).usesServiceWorker).toBe(true);
   });
 
@@ -79,17 +78,17 @@ describe("resolvePlatform", () => {
   it("a bridge does not make a browser the shell", () => {
     const p = resolvePlatform({ userAgent: CHROME, bridge });
     expect(p.localFolders).toBeNull();
-    expect(p.generatesOwnDeviceCodes).toBe(false);
+    expect(p.startFolderSetup).toBeNull();
   });
 });
 
 describe("platform actions", () => {
-  it("the shell's folder set-up is a full navigation to the sentinel", () => {
+  it("the app's folder set-up is the bridge's request, and absent without a bridge", () => {
     const win = stubWindow();
     resolvePlatform({ userAgent: SHELL, bridge }).startFolderSetup?.("ws_1");
-    expect(win.location.assign).toHaveBeenCalledWith(
-      "https://app.example.com/connect/chosen?workspace=ws_1",
-    );
+    expect(connectFolder).toHaveBeenCalledWith("ws_1");
+    expect(win.location.href).toBe("");
+    expect(resolvePlatform({ userAgent: SHELL, bridge: null }).startFolderSetup).toBeNull();
   });
 
   it("billing leaves by redirect in a browser", () => {

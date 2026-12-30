@@ -42,6 +42,24 @@ export function classifyArch(architecture?: string | null, bitness?: string | nu
   return "unknown";
 }
 
+/** The part of `navigator.userAgentData` that reports the architecture. */
+export interface HighEntropySource {
+  getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string; bitness?: string }>;
+}
+
+/**
+ * The CPU architecture, where the browser exposes it (Chromium only, and
+ * asynchronously). "unknown" everywhere else and whenever the browser refuses.
+ */
+export async function detectArch(source: HighEntropySource | undefined): Promise<DetectedArch> {
+  try {
+    const hv = await source?.getHighEntropyValues?.(["architecture", "bitness"]);
+    return classifyArch(hv?.architecture, hv?.bitness);
+  } catch {
+    return "unknown";
+  }
+}
+
 // ── Desktop-app support ─────────────────────────────────────────────────────
 // v1 ships the macOS Apple-Silicon build only (the bundled SEA daemon is
 // darwin-arm64-only). Everyone else gets the web path first-class; Intel Macs are
@@ -245,73 +263,30 @@ export function inviteView(s: {
   return "invite";
 }
 
-// ── link.vue app mode ───────────────────────────────────────────────────────
-// When the desktop shell drives the device-code grant, it loads the approval page
-// in its authed webview with `?app=1&workspace=<id>&code=<devcode>`. App mode
-// preselects the workspace (so the grant is one click and can't approve the wrong
-// one) and swaps the terminal-flavored copy. WITHOUT `app`, link.vue is unchanged.
+// ── Workspace ids in a query ────────────────────────────────────────────────
 
-export function isLinkAppMode(query: Record<string, unknown>): boolean {
-  const v = query.app;
-  return v === "1" || v === "true" || v === true;
-}
-
-/** The preselected workspace id from the query, but only if it's one the user has. */
+/**
+ * The workspace `/link` starts with selected: the one the query names when it is
+ * one of the user's (the CLI's `--workspace`, which an agent setting up a
+ * workspace passes), else a lone workspace, else none. Only a default: the
+ * person still checks the code and can choose another.
+ */
 export function preselectedWorkspaceId(
   query: Record<string, unknown>,
   workspaceIds: string[],
 ): string {
-  // Vue router query values are string | null | (string | null)[].
-  const raw = query.workspace;
-  let id = "";
-  if (typeof raw === "string") id = raw;
-  else if (Array.isArray(raw) && typeof raw[0] === "string") id = raw[0];
-  return id && workspaceIds.includes(id) ? id : "";
+  const id = requestedWorkspaceId(query);
+  if (id && workspaceIds.includes(id)) return id;
+  return workspaceIds.length === 1 ? (workspaceIds[0] ?? "") : "";
 }
 
-/** The raw requested workspace id from the query (unvalidated — the app-mode page
- * resolves it authoritatively by id via a membership-checked lookup, since the
- * invited workspace may live in an org that isn't the webview session's active one). */
+/** The raw workspace id from the query's `workspace`, unvalidated. `/connect` uses
+ * it to name the workspace in its links; whatever it names is still checked by
+ * the API. */
 export function requestedWorkspaceId(query: Record<string, unknown>): string {
+  // Vue router query values are string | null | (string | null)[].
   const raw = query.workspace;
   if (typeof raw === "string") return raw;
   if (Array.isArray(raw) && typeof raw[0] === "string") return raw[0];
   return "";
-}
-
-/** The honest key label carried in the app-mode approval URL (`?name=`). Trimmed
- * and length-capped — it is untrusted display input forwarded to the approve call. */
-export function linkKeyName(query: Record<string, unknown>): string | undefined {
-  const raw = query.name;
-  const s =
-    typeof raw === "string" ? raw : Array.isArray(raw) && typeof raw[0] === "string" ? raw[0] : "";
-  const trimmed = s.trim().slice(0, 64);
-  return trimmed || undefined;
-}
-
-export interface LinkCopy {
-  approveTitle: string;
-  approveSubtitle: string;
-  successTitle: string;
-  successBody: string;
-}
-
-export const LINK_CLI_COPY: LinkCopy = {
-  approveTitle: "Approve this device",
-  approveSubtitle: "Check this matches the code in your terminal, then choose where to sync.",
-  successTitle: "You're connected 🌳",
-  successBody:
-    "Head back to your terminal — your folder is syncing now. Drop a file in and it shows up here; change it here and it lands on your machine.",
-};
-
-export const LINK_APP_COPY: LinkCopy = {
-  approveTitle: "Approve this workspace",
-  approveSubtitle: "Confirm the workspace you're syncing into.",
-  successTitle: "You're all set 🌳",
-  successBody:
-    "Your folder is syncing now. Drop a file in and it shows up here; change it here and it lands on your Mac.",
-};
-
-export function linkCopy(appMode: boolean): LinkCopy {
-  return appMode ? LINK_APP_COPY : LINK_CLI_COPY;
 }

@@ -1119,13 +1119,12 @@ export function useTreehouseApi() {
       userCode: string,
       workspaceId: string,
       actorType: "agent" | "human" = "human",
-      keyName?: string,
       scope: { access?: "read" | "write"; folder?: string } = {},
     ) =>
       $fetch<{ ok: boolean }>(`${base}/api/device/approve`, {
         method: "POST",
         credentials,
-        body: { user_code: userCode, workspaceId, actorType, keyName, ...scope },
+        body: { user_code: userCode, workspaceId, actorType, ...scope },
       }),
 
     // Create a shareable invite link for a workspace (joining grants org access).

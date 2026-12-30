@@ -1,19 +1,17 @@
-// The app as the desktop shell's window loads it: the deployed web app rendered
-// as remote content (see docs/solutions/architecture-patterns/
-// electron-remote-content-shell.md).
+// The web app as the desktop app's window shows it. The window's own UI is the
+// bundle the app ships (packages/desktop-ui), but some pages only the web app has
+// (`/plans`, invites, public shares) load in the same window as remote content
+// (see docs/solutions/architecture-patterns/electron-remote-content-shell.md).
 //
-// The shell talks to the page in two ways. Its preload exposes `window.treehouse`,
-// a read-and-request bridge for local folders. And it watches where the page
-// navigates, so a full navigation to a sentinel URL is how a page hands it a
-// workspace to set up a folder for.
+// The app's preload exposes `window.treehouse` to these pages too: a
+// read-and-request bridge for local folders.
 
-// From relative paths and the layer's package name, not `~/` or `#workspace-ui/`:
-// this module is imported by plain unit tests, where the Nuxt aliases do not resolve.
-import { sentinelUrl } from "../utils/connect";
+// Relative paths and the layer's package name, not `~/` or `#workspace-ui/`: this
+// module is imported by plain unit tests, where the Nuxt aliases do not resolve.
 import { signOutThroughBridge } from "workspace-ui/app/platform/signOut";
 import type { LocalFolderSync, Platform } from "workspace-ui/app/platform/types";
 
-/** The shape the shell's preload exposes as `window.treehouse`. Mirrors
+/** The shape the app's preload exposes as `window.treehouse`. Mirrors
  * packages/desktop/src/bridge.ts. */
 export interface TreehouseBridge extends LocalFolderSync {
   version: number;
@@ -27,13 +25,13 @@ export function desktopShellPlatform(bridge: TreehouseBridge | null): Platform {
   return {
     localFolders: bridge,
 
-    // A FULL document navigation, never a router push: the shell recognises the
-    // sentinel by listening on `will-navigate`, which client-side history changes
-    // do not fire, so a push would leave it waiting. The shell cancels the
-    // navigation and takes over, so the page stays put.
-    startFolderSetup(workspaceId) {
-      window.location.assign(sentinelUrl(window.location.origin, workspaceId));
-    },
+    // The bridge's request, as in the bundle: the app runs its set-up flow and
+    // shows it on its own set-up screen.
+    startFolderSetup: bridge
+      ? (workspaceId) => {
+          void bridge.connectFolder(workspaceId);
+        }
+      : null,
 
     // The page in this window is the web app, but the session it holds is the
     // window's, which the desktop app's folder keys were minted with.
@@ -42,10 +40,9 @@ export function desktopShellPlatform(bridge: TreehouseBridge | null): Platform {
     offersDesktopApp: false,
     opensBrowserTabs: false,
     newTabClickLabel: "⌘-click",
-    // Not ⌘W: the shell's own menu owns it (it closes the window), and a menu
+    // Not ⌘W: the app's own menu owns it (it closes the window), and a menu
     // accelerator fires before the page sees the key.
     receivesAppTabKeys: true,
-    generatesOwnDeviceCodes: true,
     usesServiceWorker: false,
 
     // A plain `location.href` is right in a browser and silently WRONG here:
@@ -66,7 +63,7 @@ export function desktopShellPlatform(bridge: TreehouseBridge | null): Platform {
       return "external";
     },
 
-    // The shell loads the web app itself, which calls the API at its real address.
+    // These pages are the web app, which calls the API at its real address.
     webAppOrigin: null,
     serverAddress: null,
   };
